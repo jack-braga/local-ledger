@@ -27,7 +27,6 @@ export default function Categories() {
   const [categoryName, setCategoryName] = useState('');
   const [categoryColor, setCategoryColor] = useState('#64748b');
   const [budgetAmount, setBudgetAmount] = useState('');
-  const [budgetRollover, setBudgetRollover] = useState(false);
   
   // Rule form state
   const [ruleCategoryId, setRuleCategoryId] = useState('');
@@ -58,7 +57,6 @@ export default function Categories() {
     setCategoryName('');
     setCategoryColor(`#${Math.floor(Math.random() * 16777215).toString(16)}`);
     setBudgetAmount('');
-    setBudgetRollover(false);
     setCategoryDialogOpen(true);
   };
 
@@ -68,7 +66,6 @@ export default function Categories() {
     setCategoryColor(category.color || '#64748b');
     const existingBudget = state.budgets.find(b => b.categoryId === category.id);
     setBudgetAmount(existingBudget ? String(existingBudget.monthlyAmount) : '');
-    setBudgetRollover(existingBudget?.rolloverEnabled ?? false);
     setCategoryDialogOpen(true);
   };
 
@@ -117,7 +114,7 @@ export default function Categories() {
     if (parsedBudget > 0) {
       dispatch({
         type: 'SET_BUDGET',
-        budget: { categoryId, monthlyAmount: parsedBudget, rolloverEnabled: budgetRollover },
+        budget: { categoryId, monthlyAmount: parsedBudget },
       });
     } else {
       // Remove budget if cleared
@@ -439,9 +436,6 @@ export default function Categories() {
                       <p className="text-sm font-mono font-medium">
                         ${budget.monthlyAmount.toLocaleString('en-AU', { minimumFractionDigits: 2 })}/mo
                       </p>
-                      {budget.rolloverEnabled && (
-                        <Badge variant="outline" className="mt-1 text-xs">Rollover</Badge>
-                      )}
                     </div>
                   );
                 })()}
@@ -620,15 +614,9 @@ export default function Categories() {
                 onChange={(e) => setBudgetAmount(e.target.value)}
                 placeholder="0.00"
               />
-            </div>
-            <div className="flex items-center space-x-2">
-              <Switch
-                id="budget-rollover"
-                checked={budgetRollover}
-                onCheckedChange={setBudgetRollover}
-                disabled={!budgetAmount || parseFloat(budgetAmount) <= 0}
-              />
-              <Label htmlFor="budget-rollover" className="text-sm">Roll over unused budget</Label>
+              <p className="text-xs text-muted-foreground">
+                Set a monthly limit to track spending on the Budget page.
+              </p>
             </div>
           </div>
           <DialogFooter>

@@ -12,10 +12,15 @@ import { CashFlowChart } from '@/components/CashFlowChart';
 import { getTransactionType } from '@/utils/categoryMatcher';
 import { TransactionFiltersComponent, applyTransactionFilters } from '@/components/TransactionFilters';
 import {
-  calculateAllBudgetStatuses,
-  calculateOverallBudgetAdherence,
+  buildSpendIndex,
+  calculateAllRangeBudgetStatuses,
+  calculateOverallAdherence,
   detectRecurringExpenses,
+  monthlyEquivalent,
+  totalMonthlyRecurring,
+  toMonthKey,
 } from '@/utils/budgetCalculations';
+import { budgetProgressColorClass } from '@/lib/budgetStatus';
 
 export default function Dashboard() {
   const { state } = useFinance();
@@ -28,8 +33,8 @@ export default function Dashboard() {
 
   // Calculate stats with proper refund handling
   const stats = useMemo(() => {
-    let incomeTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'INCOME');
-    let expenseTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'EXPENSE');
+    const incomeTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'INCOME');
+    const expenseTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'EXPENSE');
 
     // Income: sum all positive amounts
     const income = incomeTransactions.reduce((sum, t) => sum + t.amount, 0);
@@ -124,8 +129,8 @@ export default function Dashboard() {
 
   // Income vs Expense data for donut chart
   const incomeExpenseData = useMemo(() => {
-    let incomeTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'INCOME');
-    let expenseTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'EXPENSE');
+    const incomeTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'INCOME');
+    const expenseTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'EXPENSE');
 
     // Income: sum all positive amounts
     const income = incomeTransactions.reduce((sum, t) => sum + t.amount, 0);
@@ -148,27 +153,25 @@ export default function Dashboard() {
     ].filter(item => item.value > 0);
   }, [filteredTransactions]);
 
-  // Budget data for current month
+  // Budget data for the current month
   const hasBudgets = state.budgets.length > 0;
-  const now = new Date();
+  const now = useMemo(() => new Date(), []);
+  const currentMonthKey = toMonthKey(now.getFullYear(), now.getMonth());
 
   const budgetStatuses = useMemo(() => {
     if (!hasBudgets) return [];
-    return calculateAllBudgetStatuses(
-      now.getFullYear(),
-      now.getMonth(),
-      state.transactions,
-      state.budgets
-    );
-  }, [hasBudgets, state.transactions, state.budgets]);
+    const index = buildSpendIndex(state.transactions);
+    const month = { year: now.getFullYear(), month: now.getMonth() };
+    return calculateAllRangeBudgetStatuses(state.budgets, [month], index, currentMonthKey);
+  }, [hasBudgets, state.transactions, state.budgets, now, currentMonthKey]);
 
   const budgetAdherence = useMemo(
-    () => calculateOverallBudgetAdherence(budgetStatuses),
+    () => calculateOverallAdherence(budgetStatuses),
     [budgetStatuses]
   );
 
   const topBudgetStatuses = useMemo(
-    () => [...budgetStatuses].sort((a, b) => b.spent - a.spent).slice(0, 5),
+    () => [...budgetStatuses].sort((a, b) => b.totalSpent - a.totalSpent).slice(0, 5),
     [budgetStatuses]
   );
 
@@ -183,10 +186,8 @@ export default function Dashboard() {
     [state.transactions]
   );
 
-  const totalMonthlyRecurring = useMemo(
-    () => recurringExpenses
-      .filter(e => e.frequency >= 25 && e.frequency <= 35)
-      .reduce((sum, e) => sum + Math.abs(e.averageAmount), 0),
+  const monthlyRecurringTotal = useMemo(
+    () => totalMonthlyRecurring(recurringExpenses),
     [recurringExpenses]
   );
 
@@ -328,9 +329,6 @@ export default function Dashboard() {
             {topBudgetStatuses.map(status => {
               const cat = categoriesMap.get(status.categoryId);
               if (!cat) return null;
-              const statusColor = status.status === 'under' ? '[&>div]:bg-[hsl(var(--success))]' :
-                status.status === 'warning' ? '[&>div]:bg-[hsl(var(--warning))]' :
-                '[&>div]:bg-[hsl(var(--destructive))]';
               return (
                 <div key={status.categoryId} className="space-y-1">
                   <div className="flex justify-between text-sm">
@@ -339,10 +337,10 @@ export default function Dashboard() {
                       <span className="truncate">{cat.name}</span>
                     </div>
                     <span className="font-mono text-xs text-muted-foreground">
-                      ${status.spent.toFixed(0)} / ${status.effectiveBudget.toFixed(0)}
+                      ${status.totalSpent.toFixed(0)} / ${status.monthlyBudget.toFixed(0)}
                     </span>
                   </div>
-                  <Progress value={Math.min(status.percentUsed, 100)} className={cn("h-2", statusColor)} />
+                  <Progress value={Math.min(status.averagePercentUsed, 100)} className={cn("h-2", budgetProgressColorClass(status.averageStatus))} />
                 </div>
               );
             })}
@@ -432,7 +430,7 @@ export default function Dashboard() {
                 Recurring Expenses
               </CardTitle>
               <CardDescription>
-                Est. monthly: ${totalMonthlyRecurring.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+                Est. monthly: ${monthlyRecurringTotal.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -441,7 +439,7 @@ export default function Dashboard() {
                   <div key={i} className="flex justify-between text-sm">
                     <span className="truncate mr-4">{expense.description}</span>
                     <span className="font-mono text-muted-foreground flex-shrink-0">
-                      ${Math.abs(expense.averageAmount).toFixed(2)}/mo
+                      ${monthlyEquivalent(expense).toFixed(2)}/mo
                     </span>
                   </div>
                 ))}

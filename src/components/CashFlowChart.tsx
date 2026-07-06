@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { Transaction } from '@/types/finance';
+import { transactionMonthKey, MONTH_ABBR } from '@/utils/budgetCalculations';
 
 interface CashFlowChartProps {
   transactions: Transaction[];
@@ -11,8 +12,8 @@ export function CashFlowChart({ transactions }: CashFlowChartProps) {
     const monthlyData = new Map<string, { income: number; expenses: number }>();
 
     for (const t of transactions) {
-      const d = new Date(t.date);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const key = transactionMonthKey(t.date);
+      if (!key) continue;
 
       if (!monthlyData.has(key)) {
         monthlyData.set(key, { income: 0, expenses: 0 });
@@ -31,9 +32,8 @@ export function CashFlowChart({ transactions }: CashFlowChartProps) {
       .slice(-12)
       .map(([key, data]) => {
         const [year, month] = key.split('-');
-        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         return {
-          name: `${monthNames[parseInt(month) - 1]} ${year.slice(2)}`,
+          name: `${MONTH_ABBR[parseInt(month) - 1]} ${year.slice(2)}`,
           income: data.income,
           expenses: data.expenses,
           net: data.income - data.expenses,
