@@ -1,8 +1,10 @@
 name: CI
 
 on:
+  # PRs cover feature branches; push covers main (post-merge). This avoids the
+  # double run you'd get from triggering on every branch push AND its PR.
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

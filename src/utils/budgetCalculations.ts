@@ -12,7 +12,11 @@ import { Transaction, CategoryBudget, BudgetStatusLevel, RecurringExpense } from
  *   is a set of whole months; the UI is responsible for snapping any date range to
  *   month boundaries before calling in here.
  * - All date bucketing is done on civil (local) days via date-fns to avoid the
- *   UTC-midnight timezone shift that `new Date('YYYY-MM-DD')` causes.
+ *   UTC-midnight timezone shift that `new Date('YYYY-MM-DD')` causes. Note that
+ *   transactions are stored as UTC instants (see csvParser), so bucketing follows
+ *   the runtime timezone; a boundary-day transaction viewed in a very different
+ *   timezone could land in an adjacent month. Acceptable for a single-user local
+ *   app — see ROADMAP.md for the date-normalisation follow-up.
  * - `now`/current-month is always passed in (never read from the system clock here)
  *   so every function is pure and deterministic for tests.
  *
@@ -59,11 +63,6 @@ export interface MonthRef {
 /** `2026-01` style key for a year/0-based-month pair. */
 export function toMonthKey(year: number, month: number): string {
   return `${year}-${String(month + 1).padStart(2, '0')}`;
-}
-
-/** The `2026-01` key for the given date (system clock), for "current month". */
-export function currentMonthRef(now: Date): MonthRef {
-  return { year: now.getFullYear(), month: now.getMonth() };
 }
 
 /**
@@ -173,6 +172,8 @@ export interface MonthSpend {
   status: BudgetStatusLevel;
   /** True when this is the in-progress current month (partial data). */
   isPartial: boolean;
+  /** True when this month is in the future (no data yet). */
+  isFuture: boolean;
 }
 
 export interface RangeBudgetStatus {
@@ -216,19 +217,22 @@ export function calculateRangeBudgetStatus(
       percentUsed: pct,
       status: budgetStatusLevel(pct),
       isPartial: monthKey === currentMonthKey,
+      isFuture: monthKey > currentMonthKey,
     };
   });
 
   const monthCount = monthSpends.length;
-  const completeMonths = monthSpends.filter(m => !m.isPartial);
-  const completeMonthCount = completeMonths.length;
+  // "Complete" months are strictly in the past: the in-progress current month is
+  // partial, and future months have no data — both would distort the average.
+  const pastMonths = monthSpends.filter(m => !m.isPartial && !m.isFuture);
+  const completeMonthCount = pastMonths.length;
 
   const totalSpent = monthSpends.reduce((sum, m) => sum + m.spent, 0);
   const totalBudgeted = monthlyBudget * monthCount;
 
-  // Average over complete months; if the range is only the current month, fall
-  // back to it so we still show something meaningful.
-  const avgBasis = completeMonthCount > 0 ? completeMonths : monthSpends;
+  // Average over complete past months. If none (e.g. only the current month is
+  // selected), fall back to the non-future months so we still show something.
+  const avgBasis = pastMonths.length > 0 ? pastMonths : monthSpends.filter(m => !m.isFuture);
   const avgDenominator = avgBasis.length || 1;
   const averageMonthlySpent = avgBasis.reduce((sum, m) => sum + m.spent, 0) / avgDenominator;
   const avgPct = percentUsed(averageMonthlySpent, monthlyBudget);
@@ -276,19 +280,6 @@ export function calculateOverallAdherence(statuses: RangeBudgetStatus[]): Overal
   const adherencePercent = totalBudgeted > 0 ? (totalRemaining / totalBudgeted) * 100 : 0;
   const overCount = statuses.filter(s => s.averageStatus === 'over').length;
   return { totalBudgeted, totalSpent, totalRemaining, adherencePercent, overCount };
-}
-
-/** Net spend per category for one month, for the given (possibly unbudgeted) categories. */
-export function monthlySpendByCategory(
-  index: SpendIndex,
-  categoryIds: string[],
-  monthKey: string,
-): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const id of categoryIds) {
-    out.set(id, netSpentInMonth(index, id, monthKey));
-  }
-  return out;
 }
 
 // ---------------------------------------------------------------------------

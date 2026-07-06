@@ -160,10 +160,10 @@ export default function Dashboard() {
 
   const budgetStatuses = useMemo(() => {
     if (!hasBudgets) return [];
-    const index = buildSpendIndex(state.transactions);
+    const index = buildSpendIndex(state.transactions, filters.accountIds);
     const month = { year: now.getFullYear(), month: now.getMonth() };
     return calculateAllRangeBudgetStatuses(state.budgets, [month], index, currentMonthKey);
-  }, [hasBudgets, state.transactions, state.budgets, now, currentMonthKey]);
+  }, [hasBudgets, state.transactions, state.budgets, filters.accountIds, now, currentMonthKey]);
 
   const budgetAdherence = useMemo(
     () => calculateOverallAdherence(budgetStatuses),

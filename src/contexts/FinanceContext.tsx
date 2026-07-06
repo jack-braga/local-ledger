@@ -179,7 +179,7 @@ function financeReducer(state: AppState, action: Action): AppState {
       case 'IMPORT_STATE':
         return {
           ...action.state,
-          budgets: action.state.budgets || [],
+          budgets: Array.isArray(action.state.budgets) ? action.state.budgets : [],
           currency: action.state.currency || 'AUD',
           version: action.state.version || '1.0.0',
           lastModified: new Date().toISOString(),
@@ -264,7 +264,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     const parsed = JSON.parse(text) as AppState;
     const importedState: AppState = {
       ...parsed,
-      budgets: parsed.budgets || [],
+      budgets: Array.isArray(parsed.budgets) ? parsed.budgets : [],
       currency: parsed.currency || 'AUD',
       version: parsed.version || '1.0.0',
       lastModified: new Date().toISOString(),

@@ -57,6 +57,16 @@ describe('month helpers', () => {
     expect(transactionMonthKey('not-a-date')).toBeNull();
   });
 
+  it('buckets a mid-month datetime string (transactions are stored as UTC instants)', () => {
+    // Mid-month is unambiguous across timezones; boundary-day cross-timezone
+    // behaviour is a known limitation (see ROADMAP).
+    expect(transactionMonthKey('2025-06-15T03:00:00.000Z')).toBe('2025-06');
+  });
+
+  it('handles a leap day', () => {
+    expect(transactionMonthKey('2024-02-29')).toBe('2024-02');
+  });
+
   it('enumerateMonths is inclusive and crosses year boundaries', () => {
     const months = enumerateMonths({ year: 2025, month: 10 }, { year: 2026, month: 1 });
     expect(months.map(m => toMonthKey(m.year, m.month))).toEqual([
@@ -176,6 +186,23 @@ describe('calculateRangeBudgetStatus', () => {
     expect(status.completeMonthCount).toBe(0);
     expect(status.averageMonthlySpent).toBe(40);
   });
+
+  it('excludes FUTURE months (and the current month) from the average', () => {
+    // Jan..Jul each -100; Jul is the in-progress month; Aug..Dec are future/empty.
+    const txns = [];
+    for (let m = 0; m <= 6; m++) {
+      txns.push(tx({ amount: -100, date: `2026-0${m + 1}-05`, categoryId: 'c' }));
+    }
+    const index = buildSpendIndex(txns);
+    const months = enumerateMonths({ year: 2026, month: 0 }, { year: 2026, month: 11 });
+    const status = calculateRangeBudgetStatus('c', 100, months, index, '2026-07');
+
+    // Only Jan..Jun are complete — NOT diluted by Jul (partial) or Aug..Dec (future zeros).
+    expect(status.completeMonthCount).toBe(6);
+    expect(status.averageMonthlySpent).toBe(100);
+    expect(status.months.find(m => m.monthKey === '2026-07')!.isPartial).toBe(true);
+    expect(status.months.find(m => m.monthKey === '2026-08')!.isFuture).toBe(true);
+  });
 });
 
 describe('calculateOverallAdherence', () => {
@@ -194,12 +221,26 @@ describe('calculateOverallAdherence', () => {
     expect(overall.totalRemaining).toBe(130);
     expect(overall.overCount).toBe(1);
   });
+
+  it('handles an empty status list', () => {
+    expect(calculateOverallAdherence([])).toEqual({
+      totalBudgeted: 0,
+      totalSpent: 0,
+      totalRemaining: 0,
+      adherencePercent: 0,
+      overCount: 0,
+    });
+  });
 });
 
 describe('recurring expenses', () => {
   it('monthlyEquivalent annualises by cadence', () => {
     const weekly = { description: 'X', averageAmount: -10, frequency: 7, occurrenceCount: 5, categoryId: null, lastDate: '2026-01-01' };
     expect(monthlyEquivalent(weekly)).toBeCloseTo(10 * (AVG_DAYS_PER_MONTH / 7), 5);
+  });
+
+  it('monthlyEquivalent guards against a non-positive frequency', () => {
+    expect(monthlyEquivalent({ description: 'X', averageAmount: -10, frequency: 0, occurrenceCount: 3, categoryId: null, lastDate: '2026-01-01' })).toBe(0);
   });
 
   it('totalMonthlyRecurring sums monthly equivalents (weekly no longer undercounts)', () => {

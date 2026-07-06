@@ -52,3 +52,31 @@ typically spend?") this app is built around.
 - **Detect quarterly / annual recurring expenses** (current detection only spans weekly →
   monthly), to surface exactly the lumpy non-monthly bills budgeting struggles with.
 - **Code-split the bundle** — the production chunk is > 500 kB; lazy-load routes/charts.
+- **Normalise transaction dates to civil `yyyy-MM-dd` at import.** Dates are currently
+  stored as UTC instants (`toISOString()`), so month bucketing follows the runtime
+  timezone; a boundary-day transaction viewed in a very different timezone can fall in an
+  adjacent month. Storing the civil date makes bucketing timezone-invariant. Note this
+  touches all date display/sorting and needs a data migration, so it's deliberately out of
+  scope for the budgeting work.
+
+## 4. Budget UX polish (next stage)
+
+Deliberately deferred from the current pass (which was functional-not-polished). Surfaced
+by review:
+
+- **Inline budget add/edit on the Budget page** (today budgets are only set via the
+  Categories dialog).
+- **Rollover/average help text and tooltips** at the point of use.
+- **Surface snapping**: when the shared date filter is snapped to whole months, say so
+  ("showing Mar–Aug, snapped from 15 Mar–20 Aug").
+- **Account filter on the Budget page**: label it clearly ("Filtered to CBA — change on
+  Transactions") and/or allow changing/clearing it here; today it's a bare badge.
+- **Persist the budget review range** in UI preferences, like the other cross-page filters.
+- **Non-colour status signalling**: the per-category progress bars distinguish
+  under/warning/danger by colour only — add an icon or label for colour-blind users (WCAG
+  1.4.1). The "Over" badge already covers >100%.
+- **One shared currency formatter** — overview cards use grouped `toLocaleString`, rows use
+  `toFixed`; unify them.
+- **Chart label handling** for long/many category names (angled labels currently clip).
+- **Handle a one-sided shared date filter** (only a start or only an end) when seeding the
+  Budget range, instead of falling back to the default.

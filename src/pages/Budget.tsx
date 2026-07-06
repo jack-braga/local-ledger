@@ -7,7 +7,6 @@ import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { budgetProgressColorClass } from '@/lib/budgetStatus';
 import { ChevronDown, TrendingDown, TrendingUp, Wallet, AlertTriangle } from 'lucide-react';
@@ -94,32 +93,27 @@ export default function Budget() {
   const { filters } = useUIPreferences();
 
   // Stable "now" for the lifetime of the page (deterministic memo deps).
-  const now = useMemo(() => new Date(), []);
+  const [now] = useState(() => new Date());
   const currentMonthKey = toMonthKey(now.getFullYear(), now.getMonth());
 
-  // Seed the range from the shared cross-page date filter, snapped to whole
-  // months. Snapping is a one-way UI transform — we never write it back.
-  const seeded = useMemo(() => {
-    const { startDate, endDate } = filters.dateRange;
-    if (startDate && endDate) {
-      return {
-        preset: 'custom' as RangePreset,
-        customStart: monthInputValue({ year: startDate.getFullYear(), month: startDate.getMonth() }),
-        customEnd: monthInputValue({ year: endDate.getFullYear(), month: endDate.getMonth() }),
-      };
-    }
-    return {
-      preset: '6m' as RangePreset,
-      customStart: monthInputValue(monthsBack(now, 5)),
-      customEnd: monthInputValue({ year: now.getFullYear(), month: now.getMonth() }),
-    };
-    // Seed once on mount; subsequent shared-filter changes don't hijack local range.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const [preset, setPreset] = useState<RangePreset>(seeded.preset);
-  const [customStart, setCustomStart] = useState(seeded.customStart);
-  const [customEnd, setCustomEnd] = useState(seeded.customEnd);
+  // Seed the range once, from the shared cross-page date filter, snapped to whole
+  // months. Lazy initialisers run on mount only, so later shared-filter changes
+  // don't hijack the local range, and snapping never writes back to the filter.
+  const [preset, setPreset] = useState<RangePreset>(() =>
+    filters.dateRange.startDate && filters.dateRange.endDate ? 'custom' : '6m',
+  );
+  const [customStart, setCustomStart] = useState(() => {
+    const { startDate } = filters.dateRange;
+    return startDate
+      ? monthInputValue({ year: startDate.getFullYear(), month: startDate.getMonth() })
+      : monthInputValue(monthsBack(now, 5));
+  });
+  const [customEnd, setCustomEnd] = useState(() => {
+    const { endDate } = filters.dateRange;
+    return endDate
+      ? monthInputValue({ year: endDate.getFullYear(), month: endDate.getMonth() })
+      : monthInputValue({ year: now.getFullYear(), month: now.getMonth() });
+  });
 
   const months = useMemo(() => {
     const { start, end } = presetRange(preset, now, customStart, customEnd);
@@ -222,7 +216,7 @@ export default function Budget() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Select value={preset} onValueChange={(v) => setPreset(v as RangePreset)}>
-              <SelectTrigger className="w-[170px]">
+              <SelectTrigger className="w-[170px]" aria-label="Budget date range">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -257,7 +251,7 @@ export default function Budget() {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
           <span>{rangeLabel(months)} · {months.length} month{months.length !== 1 ? 's' : ''}</span>
           {includesCurrentMonth && !isSingleMonth && (
-            <span className="text-xs">Current month is in progress and excluded from averages.</span>
+            <span className="text-xs">Averages exclude the in-progress current month; totals include it.</span>
           )}
           {activeAccounts.length > 0 && (
             <Badge variant="outline" className="text-xs">
@@ -306,7 +300,7 @@ export default function Budget() {
               <CardContent>
                 <p className={cn(
                   'text-xl md:text-2xl font-bold font-mono',
-                  overall.totalRemaining >= 0 ? 'text-[hsl(var(--success))]' : 'text-destructive',
+                  overall.totalRemaining >= 0 ? 'text-success' : 'text-destructive',
                 )}>
                   {overall.totalRemaining < 0 ? '-' : ''}${Math.abs(overall.totalRemaining).toLocaleString('en-AU', { minimumFractionDigits: 2 })}
                 </p>
@@ -329,15 +323,18 @@ export default function Budget() {
                 ) : (
                   <div className="flex items-center gap-2">
                     {overall.adherencePercent > 25 ? (
-                      <TrendingUp className="h-5 w-5 text-[hsl(var(--success))]" />
+                      <TrendingUp className="h-5 w-5 text-success" />
+                    ) : overall.adherencePercent > 0 ? (
+                      <AlertTriangle className="h-5 w-5 text-warning" />
                     ) : (
-                      <TrendingDown className="h-5 w-5 text-[hsl(var(--warning))]" />
+                      <TrendingDown className="h-5 w-5 text-destructive" />
                     )}
                     <p className={cn(
                       'text-xl md:text-2xl font-bold',
-                      overall.adherencePercent > 25 ? 'text-[hsl(var(--success))]' : 'text-[hsl(var(--warning))]',
+                      overall.adherencePercent > 25 ? 'text-success'
+                        : overall.adherencePercent > 0 ? 'text-warning' : 'text-destructive',
                     )}>
-                      {Math.round(overall.adherencePercent)}% left
+                      {Math.max(0, Math.round(overall.adherencePercent))}% left
                     </p>
                   </div>
                 )}
@@ -401,7 +398,7 @@ export default function Budget() {
             <CardHeader>
               <CardTitle className="text-base">Category Budgets</CardTitle>
               <CardDescription>
-                {isSingleMonth ? 'Spending this month' : 'Average month vs budget — expand for the month-by-month view'}
+                {isSingleMonth ? `Spending in ${rangeLabel(months)}` : 'Average month vs budget — expand for the month-by-month view'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -411,58 +408,70 @@ export default function Budget() {
                   const cat = categoriesMap.get(status.categoryId);
                   if (!cat) return null;
                   const displaySpent = isSingleMonth ? status.totalSpent : status.averageMonthlySpent;
+                  const header = (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-sm">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div
+                            className="h-3 w-3 rounded-full flex-shrink-0"
+                            style={{ backgroundColor: cat.color || '#64748b' }}
+                          />
+                          <span className="font-medium truncate">{cat.name}</span>
+                          {!isSingleMonth && (
+                            <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          <span className="font-mono text-xs">
+                            ${displaySpent.toFixed(2)} / ${status.monthlyBudget.toFixed(2)}
+                            {!isSingleMonth && <span className="text-muted-foreground">/mo</span>}
+                          </span>
+                          {status.averageStatus === 'over' && (
+                            <Badge variant="destructive" className="text-xs">Over</Badge>
+                          )}
+                        </div>
+                      </div>
+                      <Progress
+                        value={Math.min(status.averagePercentUsed, 100)}
+                        aria-label={`${cat.name} budget ${Math.round(status.averagePercentUsed)}% used`}
+                        className={cn('h-3', budgetProgressColorClass(status.averageStatus))}
+                      />
+                    </div>
+                  );
+
+                  // Single month has no per-month breakdown, so render a plain
+                  // (non-interactive) row rather than a Collapsible button.
+                  if (isSingleMonth) {
+                    return (
+                      <div key={status.categoryId} className="rounded-lg border p-3">
+                        {header}
+                      </div>
+                    );
+                  }
+
                   return (
                     <Collapsible key={status.categoryId} className="rounded-lg border p-3">
-                      <CollapsibleTrigger className="w-full group">
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-sm">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <div
-                                className="h-3 w-3 rounded-full flex-shrink-0"
-                                style={{ backgroundColor: cat.color || '#64748b' }}
-                              />
-                              <span className="font-medium truncate">{cat.name}</span>
-                              {!isSingleMonth && (
-                                <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 flex-shrink-0">
-                              <span className="font-mono text-xs">
-                                ${displaySpent.toFixed(2)} / ${status.monthlyBudget.toFixed(2)}
-                                {!isSingleMonth && <span className="text-muted-foreground">/mo</span>}
-                              </span>
-                              {status.averageStatus === 'over' && (
-                                <Badge variant="destructive" className="text-xs">Over</Badge>
-                              )}
-                            </div>
+                      <CollapsibleTrigger className="w-full group">{header}</CollapsibleTrigger>
+                      <CollapsibleContent className="pt-3 mt-3 border-t space-y-1.5">
+                        {status.months.map(m => (
+                          <div key={m.monthKey} className="flex items-center gap-3 text-xs">
+                            <span className="w-16 flex-shrink-0 text-muted-foreground">
+                              {MONTH_ABBR[m.month]} {String(m.year).slice(2)}
+                            </span>
+                            <Progress
+                              value={Math.min(m.percentUsed, 100)}
+                              aria-label={`${cat.name} ${MONTH_ABBR[m.month]} ${m.year} ${Math.round(m.percentUsed)}% used`}
+                              className={cn('h-2 flex-1', budgetProgressColorClass(m.status))}
+                            />
+                            <span className="w-28 flex-shrink-0 text-right font-mono">
+                              ${m.spent.toFixed(0)} / ${m.budgeted.toFixed(0)}
+                            </span>
+                            <span className="w-16 flex-shrink-0 text-muted-foreground">
+                              {m.isPartial ? 'in progress' : m.isFuture ? 'upcoming' : ''}
+                            </span>
                           </div>
-                          <Progress
-                            value={Math.min(status.averagePercentUsed, 100)}
-                            className={cn('h-3', budgetProgressColorClass(status.averageStatus))}
-                          />
-                        </div>
-                      </CollapsibleTrigger>
-                      {!isSingleMonth && (
-                        <CollapsibleContent className="pt-3 mt-3 border-t space-y-1.5">
-                          {status.months.map(m => (
-                            <div key={m.monthKey} className="flex items-center gap-3 text-xs">
-                              <span className="w-16 flex-shrink-0 text-muted-foreground">
-                                {MONTH_ABBR[m.month]} {String(m.year).slice(2)}
-                              </span>
-                              <Progress
-                                value={Math.min(m.percentUsed, 100)}
-                                className={cn('h-2 flex-1', budgetProgressColorClass(m.status))}
-                              />
-                              <span className="w-28 flex-shrink-0 text-right font-mono">
-                                ${m.spent.toFixed(0)} / ${m.budgeted.toFixed(0)}
-                              </span>
-                              {m.isPartial && (
-                                <span className="w-16 flex-shrink-0 text-muted-foreground">in progress</span>
-                              )}
-                            </div>
-                          ))}
-                        </CollapsibleContent>
-                      )}
+                        ))}
+                      </CollapsibleContent>
                     </Collapsible>
                   );
                 })}
