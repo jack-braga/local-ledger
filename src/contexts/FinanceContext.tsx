@@ -140,7 +140,7 @@ function financeReducer(state: AppState, action: Action): AppState {
           rules: state.rules.filter(r => r.id !== action.id),
         };
 
-      case 'REORDER_RULES':
+      case 'REORDER_RULES': {
         // Reorder rules based on the provided array of rule IDs
         const ruleMap = new Map(state.rules.map(r => [r.id, r]));
         const reorderedRules = action.ruleIds
@@ -152,6 +152,7 @@ function financeReducer(state: AppState, action: Action): AppState {
           ...state,
           rules: [...reorderedRules, ...remainingRules],
         };
+      }
 
       case 'UPDATE_CURRENCY':
         return {

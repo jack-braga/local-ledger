@@ -86,7 +86,9 @@ export function CategorySpendingChart({
             <Cell
               key={index}
               fill={entry.color}
-              radius={entry.value >= 0 ? [8, 8, 0, 0] : [0, 0, 8, 8] as any}
+              // recharts types `radius` as string|number, but a per-corner tuple works at runtime
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              radius={(entry.value >= 0 ? [8, 8, 0, 0] : [0, 0, 8, 8]) as any}
             />
           ))}
         </Bar>

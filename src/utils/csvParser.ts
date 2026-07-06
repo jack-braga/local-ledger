@@ -422,15 +422,20 @@ export function findPotentialDuplicates(
  * Legacy function for backward compatibility
  * @deprecated Use findPotentialDuplicates instead
  */
+interface LegacyDuplicateMatch {
+  existing: Transaction;
+  confidence: number;
+}
+
 export function findDuplicates(
-  existingTransactions: any[],
+  existingTransactions: Transaction[],
   newTransactions: ImportedTransaction[]
-): Map<string, any[]> {
-  const duplicates = new Map<string, any[]>();
+): Map<string, LegacyDuplicateMatch[]> {
+  const duplicates = new Map<string, LegacyDuplicateMatch[]>();
 
   for (let i = 0; i < newTransactions.length; i++) {
     const newTxn = newTransactions[i];
-    const matches: any[] = [];
+    const matches: LegacyDuplicateMatch[] = [];
 
     for (const existingTxn of existingTransactions) {
       // Match criteria: same date and amount
