@@ -1,18 +1,27 @@
 import { useMemo } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, ReferenceLine } from 'recharts';
 import { Transaction, Category } from '@/types/finance';
+import { formatCurrency, formatCurrency0 } from '@/lib/format';
+
+export type CategoryChartMode = 'all' | 'expenses' | 'income';
 
 interface CategorySpendingChartProps {
   transactions: Transaction[];
   categories: Category[];
+  mode?: CategoryChartMode;
+}
+
+function truncateLabel(label: string, max = 12): string {
+  return label.length > max ? `${label.slice(0, max - 1)}…` : label;
 }
 
 export function CategorySpendingChart({
   transactions,
   categories,
+  mode = 'all',
 }: CategorySpendingChartProps) {
   const chartData = useMemo(() => {
-    // Group by category and calculate net total
+    // Group by category and calculate net total (income positive, expense negative).
     const categoryTotals = new Map<string, { name: string; total: number; color: string }>();
 
     for (const transaction of transactions) {
@@ -20,28 +29,29 @@ export function CategorySpendingChart({
       const category = categories.find(c => c.id === categoryId);
 
       const currentTotal = categoryTotals.get(categoryId)?.total || 0;
-      const newTotal = currentTotal + transaction.amount;
-
       categoryTotals.set(categoryId, {
         name: category?.name || 'Uncategorized',
-        total: newTotal,
+        total: currentTotal + transaction.amount,
         color: category?.color || '#64748b',
       });
     }
 
-    // Convert to array and sort by absolute value
-    const data = Array.from(categoryTotals.values())
+    return Array.from(categoryTotals.values())
+      .filter(item => item.total !== 0)
+      .filter(item =>
+        mode === 'expenses' ? item.total < 0 : mode === 'income' ? item.total > 0 : true,
+      )
+      // In expenses/income mode show the magnitude (upward bars); in 'all' keep the sign.
       .map(item => ({
         name: item.name,
-        value: item.total,
+        value: mode === 'all' ? item.total : Math.abs(item.total),
         color: item.color,
       }))
-      .filter(item => item.value !== 0)
       .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
       .slice(0, 10);
+  }, [transactions, categories, mode]);
 
-    return data;
-  }, [transactions, categories]);
+  const tooltipLabel = mode === 'expenses' ? 'Spent' : mode === 'income' ? 'Received' : 'Net Total';
 
   if (chartData.length === 0) {
     return (
@@ -58,13 +68,15 @@ export function CategorySpendingChart({
         <XAxis
           dataKey="name"
           tick={{ fill: 'hsl(var(--foreground))' }}
+          tickFormatter={(value: string) => truncateLabel(value)}
           angle={-45}
           textAnchor="end"
           height={100}
+          interval={0}
         />
         <YAxis
           tick={{ fill: 'hsl(var(--foreground))' }}
-          tickFormatter={(value) => `${value < 0 ? '-' : ''}$${Math.abs(value).toLocaleString()}`}
+          tickFormatter={(value) => formatCurrency0(value)}
         />
         <Tooltip
           contentStyle={{
@@ -72,16 +84,10 @@ export function CategorySpendingChart({
             border: '1px solid hsl(var(--border))',
             borderRadius: '0.5rem',
           }}
-          formatter={(value: number) => [
-            `${value < 0 ? '-' : ''}$${Math.abs(value).toFixed(2)}`,
-            'Net Total',
-          ]}
+          formatter={(value: number) => [formatCurrency(value), tooltipLabel]}
         />
-        <ReferenceLine y={0} stroke="hsl(var(--border))" />
-        <Bar
-          dataKey="value"
-          fill="hsl(var(--primary))"
-        >
+        {mode === 'all' && <ReferenceLine y={0} stroke="hsl(var(--border))" />}
+        <Bar dataKey="value" fill="hsl(var(--primary))">
           {chartData.map((entry, index) => (
             <Cell
               key={index}
@@ -96,4 +102,3 @@ export function CategorySpendingChart({
     </ResponsiveContainer>
   );
 }
-

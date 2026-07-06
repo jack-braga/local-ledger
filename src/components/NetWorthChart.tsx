@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Transaction } from '@/types/finance';
 import { format, startOfDay, differenceInDays, addDays } from 'date-fns';
+import { formatCurrency } from '@/lib/format';
 
 interface NetWorthChartProps {
   transactions: Transaction[];
@@ -97,7 +98,7 @@ export function NetWorthChart({ transactions }: NetWorthChartProps) {
             border: '1px solid hsl(var(--border))',
             borderRadius: '0.5rem',
           }}
-          formatter={(value: number) => [`$${value.toLocaleString('en-AU', { minimumFractionDigits: 2 })}`, 'Net Worth']}
+          formatter={(value: number) => [formatCurrency(value), 'Cumulative']}
           labelFormatter={(label) => {
             const date = new Date(label);
             // Check if date is valid before formatting
@@ -107,14 +108,14 @@ export function NetWorthChart({ transactions }: NetWorthChartProps) {
             return format(date, 'dd/MM/yyyy');
           }}
         />
-        <Legend />
         <Line
           type="monotone"
           dataKey="netWorth"
           stroke="hsl(var(--primary))"
           strokeWidth={2}
-          dot={{ r: 3 }}
-          name="Net Worth"
+          dot={false}
+          activeDot={{ r: 4 }}
+          name="Cumulative"
         />
       </LineChart>
     </ResponsiveContainer>

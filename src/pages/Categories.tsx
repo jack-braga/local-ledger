@@ -14,6 +14,7 @@ import { Plus, Trash2, ChevronUp, ChevronDown, Edit, CheckCircle2, XCircle, Play
 import { Category, CategoryRule, TransactionType, RuleTargetType } from '@/types/finance';
 import { toast } from '@/hooks/use-toast';
 import { getTransactionType } from '@/utils/categoryMatcher';
+import { formatCurrency } from '@/lib/format';
 
 export default function Categories() {
   const { state, dispatch } = useFinance();
@@ -420,7 +421,7 @@ export default function Categories() {
                 <div>
                   <p className="text-xs text-muted-foreground">Total Amount</p>
                   <p className="text-xl font-bold font-mono">
-                    ${total.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+                    {formatCurrency(total)}
                   </p>
                 </div>
                 <div>
@@ -434,7 +435,7 @@ export default function Categories() {
                     <div className="mt-2 pt-2 border-t">
                       <p className="text-xs text-muted-foreground">Budget</p>
                       <p className="text-sm font-mono font-medium">
-                        ${budget.monthlyAmount.toLocaleString('en-AU', { minimumFractionDigits: 2 })}/mo
+                        {formatCurrency(budget.monthlyAmount)}/mo
                       </p>
                     </div>
                   );

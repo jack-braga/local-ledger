@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
+import { ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { Transaction } from '@/types/finance';
 import { transactionMonthKey, MONTH_ABBR } from '@/utils/budgetCalculations';
+import { formatCurrency, formatCurrency0 } from '@/lib/format';
 
 interface CashFlowChartProps {
   transactions: Transaction[];
@@ -51,7 +52,7 @@ export function CashFlowChart({ transactions }: CashFlowChartProps) {
 
   return (
     <ResponsiveContainer width="100%" height={300}>
-      <BarChart data={chartData} barGap={2}>
+      <ComposedChart data={chartData} barGap={2}>
         <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
         <XAxis
           dataKey="name"
@@ -59,7 +60,7 @@ export function CashFlowChart({ transactions }: CashFlowChartProps) {
         />
         <YAxis
           tick={{ fill: 'hsl(var(--foreground))' }}
-          tickFormatter={(value) => `$${value.toLocaleString()}`}
+          tickFormatter={(value) => formatCurrency0(value)}
         />
         <Tooltip
           contentStyle={{
@@ -67,15 +68,13 @@ export function CashFlowChart({ transactions }: CashFlowChartProps) {
             border: '1px solid hsl(var(--border))',
             borderRadius: '0.5rem',
           }}
-          formatter={(value: number, name: string) => [
-            `$${value.toLocaleString('en-AU', { minimumFractionDigits: 2 })}`,
-            name,
-          ]}
+          formatter={(value: number, name: string) => [formatCurrency(value), name]}
         />
         <Legend />
         <Bar dataKey="income" name="Income" fill="#10b981" radius={[4, 4, 0, 0]} />
         <Bar dataKey="expenses" name="Expenses" fill="#ef4444" radius={[4, 4, 0, 0]} />
-      </BarChart>
+        <Line type="monotone" dataKey="net" name="Net" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
+      </ComposedChart>
     </ResponsiveContainer>
   );
 }

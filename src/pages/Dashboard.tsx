@@ -1,13 +1,13 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useFinance } from '@/contexts/FinanceContext';
 import { useUIPreferences } from '@/contexts/UIPreferencesContext';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { TrendingUp, TrendingDown, DollarSign, CreditCard, Target, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { NetWorthChart } from '@/components/NetWorthChart';
-import { CategorySpendingChart } from '@/components/CategorySpendingChart';
+import { CategorySpendingChart, CategoryChartMode } from '@/components/CategorySpendingChart';
 import { CashFlowChart } from '@/components/CashFlowChart';
 import { getTransactionType } from '@/utils/categoryMatcher';
 import { TransactionFiltersComponent, applyTransactionFilters } from '@/components/TransactionFilters';
@@ -21,6 +21,7 @@ import {
   toMonthKey,
 } from '@/utils/budgetCalculations';
 import { budgetProgressColorClass } from '@/lib/budgetStatus';
+import { formatCurrency, formatCurrency0 } from '@/lib/format';
 
 export default function Dashboard() {
   const { state } = useFinance();
@@ -127,31 +128,8 @@ export default function Dashboard() {
     };
   }, [filteredTransactions, filters.dateRange]);
 
-  // Income vs Expense data for donut chart
-  const incomeExpenseData = useMemo(() => {
-    const incomeTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'INCOME');
-    const expenseTransactions = filteredTransactions.filter(t => getTransactionType(t.amount) === 'EXPENSE');
-
-    // Income: sum all positive amounts
-    const income = incomeTransactions.reduce((sum, t) => sum + t.amount, 0);
-
-    // Expenses: sum all amounts (negative expenses + positive refunds)
-    // Refunds are positive amounts in EXPENSE category, so they reduce the expense total
-    const expenses = expenseTransactions.reduce((sum, t) => sum + t.amount, 0);
-
-    return [
-      {
-        name: 'Income',
-        value: income,
-        color: '#10b981', // success color
-      },
-      {
-        name: 'Expenses',
-        value: Math.abs(expenses), // Convert to positive for visualization
-        color: '#ef4444', // destructive color
-      },
-    ].filter(item => item.value > 0);
-  }, [filteredTransactions]);
+  // Totals-by-category chart mode (expenses / income / all)
+  const [categoryChartMode, setCategoryChartMode] = useState<CategoryChartMode>('expenses');
 
   // Budget data for the current month
   const hasBudgets = state.budgets.length > 0;
@@ -235,13 +213,14 @@ export default function Dashboard() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2 p-3 md:p-6 md:pb-2">
-            <CardTitle className="text-xs md:text-sm font-medium text-muted-foreground">Net Worth</CardTitle>
+            <CardTitle className="text-xs md:text-sm font-medium text-muted-foreground">Net Cash Flow</CardTitle>
             <DollarSign className="h-4 w-4 text-primary hidden sm:block" />
           </CardHeader>
           <CardContent className="p-3 pt-0 md:p-6 md:pt-0">
             <div className={`text-lg md:text-2xl font-bold font-mono ${stats.netWorth >= 0 ? 'text-success' : 'text-destructive'}`}>
-              ${stats.netWorth.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+              {formatCurrency(stats.netWorth)}
             </div>
+            <p className="text-xs text-muted-foreground mt-1 hidden md:block">income − expenses</p>
           </CardContent>
         </Card>
 
@@ -260,8 +239,7 @@ export default function Dashboard() {
             <div className={`text-lg md:text-2xl font-bold font-mono ${
               stats.thirtyDayProjection >= 0 ? 'text-success' : 'text-destructive'
             }`}>
-              {stats.thirtyDayProjection >= 0 ? '+' : ''}
-              ${stats.thirtyDayProjection.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+              {stats.thirtyDayProjection >= 0 ? '+' : ''}{formatCurrency(stats.thirtyDayProjection)}
             </div>
             <p className="text-xs text-muted-foreground mt-1 hidden md:block">
               {stats.daysInRange > 0
@@ -298,7 +276,7 @@ export default function Dashboard() {
                 {Math.round(budgetAdherence.adherencePercent)}% left
               </div>
               <p className="text-xs text-muted-foreground mt-1 hidden md:block">
-                ${budgetAdherence.totalSpent.toFixed(0)} of ${budgetAdherence.totalBudgeted.toFixed(0)}
+                {formatCurrency0(budgetAdherence.totalSpent)} of {formatCurrency0(budgetAdherence.totalBudgeted)}
               </p>
             </CardContent>
           </Card>
@@ -337,7 +315,7 @@ export default function Dashboard() {
                       <span className="truncate">{cat.name}</span>
                     </div>
                     <span className="font-mono text-xs text-muted-foreground">
-                      ${status.totalSpent.toFixed(0)} / ${status.monthlyBudget.toFixed(0)}
+                      {formatCurrency0(status.totalSpent)} / {formatCurrency0(status.monthlyBudget)}
                     </span>
                   </div>
                   <Progress value={Math.min(status.averagePercentUsed, 100)} className={cn("h-2", budgetProgressColorClass(status.averageStatus))} />
@@ -351,7 +329,8 @@ export default function Dashboard() {
       {/* Net Worth Chart */}
       <Card>
         <CardHeader>
-          <CardTitle>Net Worth Over Time</CardTitle>
+          <CardTitle>Cumulative Cash Flow</CardTitle>
+          <CardDescription>Running total of income − expenses over time (excludes starting balances)</CardDescription>
         </CardHeader>
         <CardContent>
           <NetWorthChart transactions={filteredTransactions} />
@@ -361,13 +340,24 @@ export default function Dashboard() {
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card>
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
             <CardTitle>Totals by Category</CardTitle>
+            <ToggleGroup
+              type="single"
+              size="sm"
+              value={categoryChartMode}
+              onValueChange={(v) => v && setCategoryChartMode(v as CategoryChartMode)}
+            >
+              <ToggleGroupItem value="expenses" aria-label="Show expense categories" className="text-xs px-2 h-7">Expenses</ToggleGroupItem>
+              <ToggleGroupItem value="income" aria-label="Show income categories" className="text-xs px-2 h-7">Income</ToggleGroupItem>
+              <ToggleGroupItem value="all" aria-label="Show all categories" className="text-xs px-2 h-7">All</ToggleGroupItem>
+            </ToggleGroup>
           </CardHeader>
           <CardContent>
             <CategorySpendingChart
               transactions={filteredTransactions}
               categories={state.categories}
+              mode={categoryChartMode}
             />
           </CardContent>
         </Card>
@@ -375,40 +365,47 @@ export default function Dashboard() {
         <Card>
           <CardHeader>
             <CardTitle>Income vs Expenses</CardTitle>
+            <CardDescription>For the selected period</CardDescription>
           </CardHeader>
           <CardContent>
-            {incomeExpenseData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={300}>
-                <PieChart>
-                  <Pie
-                    data={incomeExpenseData}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={100}
-                    label={(entry) => `${entry.name}: $${entry.value.toFixed(0)}`}
-                  >
-                    {incomeExpenseData.map((entry, index) => (
-                      <Cell key={index} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'hsl(var(--popover))',
-                      border: '1px solid hsl(var(--border))',
-                      borderRadius: '0.5rem',
-                    }}
-                    formatter={(value: number) => `$${value.toLocaleString('en-AU', { minimumFractionDigits: 2 })}`}
-                  />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-[300px] flex items-center justify-center text-muted-foreground">
-                No data available
+            <div className="flex flex-col justify-center min-h-[260px] gap-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="h-5 w-5 text-success" />
+                  <span className="text-sm text-muted-foreground">Income</span>
+                </div>
+                <span className="font-mono font-semibold text-success">{formatCurrency(stats.income)}</span>
               </div>
-            )}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <TrendingDown className="h-5 w-5 text-destructive" />
+                  <span className="text-sm text-muted-foreground">Expenses</span>
+                </div>
+                <span className="font-mono font-semibold text-destructive">{formatCurrency(stats.expenses)}</span>
+              </div>
+              {stats.income + stats.expenses > 0 && (
+                <div
+                  className="h-3 w-full rounded-full overflow-hidden bg-muted flex"
+                  role="img"
+                  aria-label={`Income ${Math.round((stats.income / (stats.income + stats.expenses)) * 100)}% versus expenses`}
+                >
+                  <div className="bg-success h-full" style={{ width: `${(stats.income / (stats.income + stats.expenses)) * 100}%` }} />
+                  <div className="bg-destructive h-full" style={{ width: `${(stats.expenses / (stats.income + stats.expenses)) * 100}%` }} />
+                </div>
+              )}
+              <div className="border-t pt-4 flex items-center justify-between">
+                <span className="text-sm font-medium">Net</span>
+                <span className={cn('font-mono font-bold text-lg', stats.netWorth >= 0 ? 'text-success' : 'text-destructive')}>
+                  {formatCurrency(stats.netWorth)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-muted-foreground">Savings rate</span>
+                <span className={cn('font-mono font-semibold', stats.savingsRate >= 0 ? 'text-success' : 'text-destructive')}>
+                  {stats.savingsRate.toFixed(1)}%
+                </span>
+              </div>
+            </div>
           </CardContent>
         </Card>
 
@@ -430,7 +427,7 @@ export default function Dashboard() {
                 Recurring Expenses
               </CardTitle>
               <CardDescription>
-                Est. monthly: ${monthlyRecurringTotal.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+                Est. monthly: {formatCurrency(monthlyRecurringTotal)}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -439,7 +436,7 @@ export default function Dashboard() {
                   <div key={i} className="flex justify-between text-sm">
                     <span className="truncate mr-4">{expense.description}</span>
                     <span className="font-mono text-muted-foreground flex-shrink-0">
-                      ${monthlyEquivalent(expense).toFixed(2)}/mo
+                      {formatCurrency(monthlyEquivalent(expense))}/mo
                     </span>
                   </div>
                 ))}

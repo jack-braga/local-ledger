@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
+import { format } from 'date-fns';
 import { useFinance } from '@/contexts/FinanceContext';
 import { useUIPreferences } from '@/contexts/UIPreferencesContext';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -8,9 +9,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { budgetProgressColorClass } from '@/lib/budgetStatus';
-import { ChevronDown, TrendingDown, TrendingUp, Wallet, AlertTriangle } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, Legend } from 'recharts';
+import { budgetProgressColorClass, budgetTextColorClass, budgetStatusMeta } from '@/lib/budgetStatus';
+import { formatCurrency, formatCurrency0 } from '@/lib/format';
+import { ChevronDown, TrendingDown, TrendingUp, Wallet, AlertTriangle, Info } from 'lucide-react';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import {
   buildSpendIndex,
   enumerateMonths,
@@ -88,32 +90,88 @@ function rangeLabel(months: MonthRef[]): string {
   return `${MONTH_ABBR[first.month]} ${first.year} – ${MONTH_ABBR[last.month]} ${last.year}`;
 }
 
+function subMonths(ref: MonthRef, n: number): MonthRef {
+  let year = ref.year;
+  let month = ref.month - n;
+  while (month < 0) {
+    month += 12;
+    year -= 1;
+  }
+  return { year, month };
+}
+
+/** Seed the Budget range from the shared date filter (whole-month snapped), handling one-sided filters. */
+function deriveSeedFromFilter(
+  dateRange: { startDate: Date | null; endDate: Date | null },
+  now: Date,
+): { preset: RangePreset; customStart: string; customEnd: string } {
+  const { startDate, endDate } = dateRange;
+  const currentMonth: MonthRef = { year: now.getFullYear(), month: now.getMonth() };
+  const toRef = (d: Date): MonthRef => ({ year: d.getFullYear(), month: d.getMonth() });
+
+  if (startDate || endDate) {
+    let startRef: MonthRef;
+    let endRef: MonthRef;
+    if (startDate && endDate) {
+      startRef = toRef(startDate);
+      endRef = toRef(endDate);
+    } else if (startDate) {
+      startRef = toRef(startDate);
+      endRef = currentMonth;
+    } else {
+      endRef = toRef(endDate!);
+      startRef = subMonths(endRef, 5);
+    }
+    return { preset: 'custom', customStart: monthInputValue(startRef), customEnd: monthInputValue(endRef) };
+  }
+  return {
+    preset: '6m',
+    customStart: monthInputValue(subMonths(currentMonth, 5)),
+    customEnd: monthInputValue(currentMonth),
+  };
+}
+
+/** True when the shared date filter isn't aligned to whole months (so Budget widened/snapped it). */
+function isDateFilterSnapped(dateRange: { startDate: Date | null; endDate: Date | null }): boolean {
+  const { startDate, endDate } = dateRange;
+  if (!startDate && !endDate) return false;
+  if ((!!startDate) !== (!!endDate)) return true; // one-sided → widened to whole months
+  const startSnapped = startDate ? startDate.getDate() !== 1 : false;
+  const endSnapped = endDate
+    ? endDate.getDate() !== new Date(endDate.getFullYear(), endDate.getMonth() + 1, 0).getDate()
+    : false;
+  return startSnapped || endSnapped;
+}
+
+function formatFilterRange(dateRange: { startDate: Date | null; endDate: Date | null }): string {
+  const { startDate, endDate } = dateRange;
+  const fmt = (d: Date) => format(d, 'd MMM yyyy');
+  if (startDate && endDate) return `${fmt(startDate)} – ${fmt(endDate)}`;
+  if (startDate) return `from ${fmt(startDate)}`;
+  if (endDate) return `up to ${fmt(endDate)}`;
+  return '';
+}
+
 export default function Budget() {
   const { state } = useFinance();
-  const { filters } = useUIPreferences();
+  const { filters, budgetRange, setBudgetRange } = useUIPreferences();
 
   // Stable "now" for the lifetime of the page (deterministic memo deps).
   const [now] = useState(() => new Date());
   const currentMonthKey = toMonthKey(now.getFullYear(), now.getMonth());
 
-  // Seed the range once, from the shared cross-page date filter, snapped to whole
-  // months. Lazy initialisers run on mount only, so later shared-filter changes
-  // don't hijack the local range, and snapping never writes back to the filter.
-  const [preset, setPreset] = useState<RangePreset>(() =>
-    filters.dateRange.startDate && filters.dateRange.endDate ? 'custom' : '6m',
-  );
-  const [customStart, setCustomStart] = useState(() => {
-    const { startDate } = filters.dateRange;
-    return startDate
-      ? monthInputValue({ year: startDate.getFullYear(), month: startDate.getMonth() })
-      : monthInputValue(monthsBack(now, 5));
-  });
-  const [customEnd, setCustomEnd] = useState(() => {
-    const { endDate } = filters.dateRange;
-    return endDate
-      ? monthInputValue({ year: endDate.getFullYear(), month: endDate.getMonth() })
-      : monthInputValue({ year: now.getFullYear(), month: now.getMonth() });
-  });
+  // First-visit seed: derive the range from the shared date filter, snapped to
+  // whole months. On later visits the persisted range wins, so the Budget page
+  // keeps your last range instead of resetting.
+  const seed = useMemo(() => deriveSeedFromFilter(filters.dateRange, now), [filters.dateRange, now]);
+  const [preset, setPreset] = useState<RangePreset>(() => (budgetRange?.preset as RangePreset) ?? seed.preset);
+  const [customStart, setCustomStart] = useState(() => budgetRange?.customStart ?? seed.customStart);
+  const [customEnd, setCustomEnd] = useState(() => budgetRange?.customEnd ?? seed.customEnd);
+
+  // Persist the range so it survives navigation (like the other cross-page filters).
+  useEffect(() => {
+    setBudgetRange({ preset, customStart, customEnd });
+  }, [preset, customStart, customEnd, setBudgetRange]);
 
   const months = useMemo(() => {
     const { start, end } = presetRange(preset, now, customStart, customEnd);
@@ -181,6 +239,11 @@ export default function Budget() {
   const activeAccounts = accountIds.length > 0
     ? state.accounts.filter(a => accountIds.includes(a.id)).map(a => a.name)
     : [];
+  // Show the snapping note only while the range still matches the filter-derived seed
+  // (i.e. the user hasn't manually overridden it) and the filter isn't month-aligned.
+  const rangeMatchesFilterSeed =
+    preset === 'custom' && customStart === seed.customStart && customEnd === seed.customEnd;
+  const showSnapNote = rangeMatchesFilterSeed && isDateFilterSnapped(filters.dateRange);
 
   if (!hasBudgets) {
     return (
@@ -248,15 +311,27 @@ export default function Budget() {
             )}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-          <span>{rangeLabel(months)} · {months.length} month{months.length !== 1 ? 's' : ''}</span>
-          {includesCurrentMonth && !isSingleMonth && (
-            <span className="text-xs">Averages exclude the in-progress current month; totals include it.</span>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+            <span>{rangeLabel(months)} · {months.length} month{months.length !== 1 ? 's' : ''}</span>
+            {includesCurrentMonth && !isSingleMonth && (
+              <span className="text-xs">Averages exclude the in-progress current month; totals include it.</span>
+            )}
+            {activeAccounts.length > 0 && (
+              <Badge variant="outline" className="text-xs">
+                Accounts: {activeAccounts.length <= 2 ? activeAccounts.join(', ') : `${activeAccounts.length} selected`}
+              </Badge>
+            )}
+          </div>
+          {showSnapNote && (
+            <p className="text-xs text-muted-foreground">
+              Whole-month periods — your date filter ({formatFilterRange(filters.dateRange)}) is shown as {rangeLabel(months)}.
+            </p>
           )}
           {activeAccounts.length > 0 && (
-            <Badge variant="outline" className="text-xs">
-              {activeAccounts.length === 1 ? activeAccounts[0] : `${activeAccounts.length} accounts`}
-            </Badge>
+            <p className="text-xs text-muted-foreground">
+              Showing selected accounts only — change this in the Transactions or Dashboard filters.
+            </p>
           )}
         </div>
       </div>
@@ -279,7 +354,7 @@ export default function Budget() {
               </CardHeader>
               <CardContent>
                 <p className="text-xl md:text-2xl font-bold font-mono">
-                  ${overall.totalBudgeted.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+                  {formatCurrency(overall.totalBudgeted)}
                 </p>
               </CardContent>
             </Card>
@@ -289,7 +364,7 @@ export default function Budget() {
               </CardHeader>
               <CardContent>
                 <p className="text-xl md:text-2xl font-bold font-mono text-destructive">
-                  ${overall.totalSpent.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+                  {formatCurrency(overall.totalSpent)}
                 </p>
               </CardContent>
             </Card>
@@ -302,7 +377,7 @@ export default function Budget() {
                   'text-xl md:text-2xl font-bold font-mono',
                   overall.totalRemaining >= 0 ? 'text-success' : 'text-destructive',
                 )}>
-                  {overall.totalRemaining < 0 ? '-' : ''}${Math.abs(overall.totalRemaining).toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+                  {formatCurrency(overall.totalRemaining)}
                 </p>
               </CardContent>
             </Card>
@@ -346,8 +421,13 @@ export default function Budget() {
           {chartData.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">
+                <CardTitle className="text-base flex items-center gap-1.5">
                   {isSingleMonth ? 'Budget vs Actual' : 'Average Month vs Budget'}
+                  {!isSingleMonth && (
+                    <span title="Average month = total spent ÷ complete months (the in-progress current month is excluded).">
+                      <Info className="h-3.5 w-3.5 text-muted-foreground" aria-label="About the average month" />
+                    </span>
+                  )}
                 </CardTitle>
                 {!isSingleMonth && (
                   <CardDescription>Average monthly spend across the selected range</CardDescription>
@@ -360,13 +440,15 @@ export default function Budget() {
                     <XAxis
                       dataKey="name"
                       tick={{ fill: 'hsl(var(--foreground))', fontSize: 12 }}
+                      tickFormatter={(v: string) => (v.length > 10 ? `${v.slice(0, 9)}…` : v)}
                       angle={-45}
                       textAnchor="end"
                       height={80}
+                      interval={0}
                     />
                     <YAxis
                       tick={{ fill: 'hsl(var(--foreground))' }}
-                      tickFormatter={(value) => `$${value.toLocaleString()}`}
+                      tickFormatter={(value) => formatCurrency0(value)}
                     />
                     <Tooltip
                       contentStyle={{
@@ -374,14 +456,10 @@ export default function Budget() {
                         border: '1px solid hsl(var(--border))',
                         borderRadius: '0.5rem',
                       }}
-                      formatter={(value: number, name: string) => [`$${value.toFixed(2)}`, name]}
+                      formatter={(value: number, name: string) => [formatCurrency(value), name]}
                     />
-                    <Legend />
-                    <Bar dataKey="budget" name="Budget" opacity={0.35}>
-                      {chartData.map((entry, index) => (
-                        <Cell key={index} fill={entry.color} />
-                      ))}
-                    </Bar>
+                    {/* Budget = uniform grey reference; Spent = category colour (see caption) */}
+                    <Bar dataKey="budget" name="Budget" fill="hsl(var(--muted-foreground))" fillOpacity={0.3} />
                     <Bar dataKey="spent" name={isSingleMonth ? 'Spent' : 'Avg spent'}>
                       {chartData.map((entry, index) => (
                         <Cell key={index} fill={entry.color} />
@@ -389,6 +467,16 @@ export default function Budget() {
                     </Bar>
                   </BarChart>
                 </ResponsiveContainer>
+                <div className="flex items-center justify-center gap-4 mt-2 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-2.5 rounded-sm bg-muted-foreground/30" />
+                    Budget
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-2.5 rounded-sm bg-foreground/70" />
+                    {isSingleMonth ? 'Spent' : 'Avg spent'} — coloured by category
+                  </span>
+                </div>
               </CardContent>
             </Card>
           )}
@@ -423,12 +511,18 @@ export default function Budget() {
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
                           <span className="font-mono text-xs">
-                            ${displaySpent.toFixed(2)} / ${status.monthlyBudget.toFixed(2)}
+                            {formatCurrency(displaySpent)} / {formatCurrency(status.monthlyBudget)}
                             {!isSingleMonth && <span className="text-muted-foreground">/mo</span>}
                           </span>
-                          {status.averageStatus === 'over' && (
-                            <Badge variant="destructive" className="text-xs">Over</Badge>
-                          )}
+                          {(() => {
+                            const { label, Icon } = budgetStatusMeta(status.averageStatus);
+                            return (
+                              <span className={cn('flex items-center gap-1 text-xs font-medium', budgetTextColorClass(status.averageStatus))}>
+                                <Icon className="h-3.5 w-3.5" />
+                                <span className="hidden sm:inline">{label}</span>
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
                       <Progress
@@ -464,7 +558,7 @@ export default function Budget() {
                               className={cn('h-2 flex-1', budgetProgressColorClass(m.status))}
                             />
                             <span className="w-28 flex-shrink-0 text-right font-mono">
-                              ${m.spent.toFixed(0)} / ${m.budgeted.toFixed(0)}
+                              {formatCurrency0(m.spent)} / {formatCurrency0(m.budgeted)}
                             </span>
                             <span className="w-16 flex-shrink-0 text-muted-foreground">
                               {m.isPartial ? 'in progress' : m.isFuture ? 'upcoming' : ''}
@@ -506,7 +600,7 @@ export default function Budget() {
                           />
                           <span>{category.name}</span>
                         </div>
-                        <span className="font-mono text-muted-foreground">${spent.toFixed(2)}</span>
+                        <span className="font-mono text-muted-foreground">{formatCurrency(spent)}</span>
                       </div>
                     ))}
                   </CardContent>

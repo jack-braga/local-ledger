@@ -59,24 +59,25 @@ typically spend?") this app is built around.
   touches all date display/sorting and needs a data migration, so it's deliberately out of
   scope for the budgeting work.
 
-## 4. Budget UX polish (next stage)
+## 4. Budget & Dashboard UX polish
 
-Deliberately deferred from the current pass (which was functional-not-polished). Surfaced
-by review:
+Completed in the UX polish stage:
+
+- ✅ Point-of-use help (average-month tooltip) on the Budget page.
+- ✅ Surface snapping when the shared date filter isn't month-aligned.
+- ✅ Labelled account-filter indicator on the Budget page (with a "change on Transactions" hint).
+- ✅ Persist the budget review range in UI preferences.
+- ✅ Non-colour status signalling — icon + label per status (WCAG 1.4.1).
+- ✅ Shared currency formatter (`src/lib/format.ts`) — fixes the 3-decimal projection and
+  unifies `toLocaleString`/`toFixed` across pages.
+- ✅ Chart label truncation for long category names.
+- ✅ Handle a one-sided shared date filter when seeding the Budget range.
+- ✅ Clearer Budget chart encoding (grey budget vs category-coloured spent) + meaningful caption.
+- ✅ Dashboard: relabel Net Worth → Net / Cumulative Cash Flow (no starting balances);
+  replace the 2-slice donut with an Income/Expenses/Net summary; income/expense toggle on
+  Totals by Category; net line on Cash Flow; tidy the cumulative-cash-flow chart (dots/legend).
+
+Still open:
 
 - **Inline budget add/edit on the Budget page** (today budgets are only set via the
-  Categories dialog).
-- **Rollover/average help text and tooltips** at the point of use.
-- **Surface snapping**: when the shared date filter is snapped to whole months, say so
-  ("showing Mar–Aug, snapped from 15 Mar–20 Aug").
-- **Account filter on the Budget page**: label it clearly ("Filtered to CBA — change on
-  Transactions") and/or allow changing/clearing it here; today it's a bare badge.
-- **Persist the budget review range** in UI preferences, like the other cross-page filters.
-- **Non-colour status signalling**: the per-category progress bars distinguish
-  under/warning/danger by colour only — add an icon or label for colour-blind users (WCAG
-  1.4.1). The "Over" badge already covers >100%.
-- **One shared currency formatter** — overview cards use grouped `toLocaleString`, rows use
-  `toFixed`; unify them.
-- **Chart label handling** for long/many category names (angled labels currently clip).
-- **Handle a one-sided shared date filter** (only a start or only an end) when seeding the
-  Budget range, instead of falling back to the default.
+  Categories dialog) — deliberately deferred.
