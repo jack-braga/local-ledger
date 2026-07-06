@@ -9,6 +9,7 @@ import { UIPreferencesProvider } from "@/contexts/UIPreferencesContext";
 import { Layout } from "@/components/Layout";
 import Dashboard from "./pages/Dashboard";
 import Transactions from "./pages/Transactions";
+import Budget from "./pages/Budget";
 import Settings from "./pages/Settings";
 import Categories from "./pages/Categories";
 import NotFound from "./pages/NotFound";
@@ -29,6 +30,7 @@ const App = () => (
               <Routes>
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/transactions" element={<Transactions />} />
+                <Route path="/budget" element={<Budget />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/categories" element={<Categories />} />
                 <Route path="*" element={<NotFound />} />

@@ -1,6 +1,6 @@
 import { ReactNode, useState } from 'react';
 import { NavLink } from '@/components/NavLink';
-import { LayoutDashboard, ListFilter, Settings, Tags, ChevronLeft, ChevronRight, Menu, X } from 'lucide-react';
+import { LayoutDashboard, ListFilter, Settings, Tags, Wallet, ChevronLeft, ChevronRight, Menu, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
@@ -19,8 +19,9 @@ export function Layout({ children }: LayoutProps) {
   const navItems = [
     { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
     { to: '/transactions', icon: ListFilter, label: 'Transactions' },
-    { to: '/categories', icon: Tags, label: 'Categories' },
-    { to: '/settings', icon: Settings, label: 'Settings' },
+    { to: '/budget', icon: Wallet, label: 'Budget' },
+    { to: '/categories', icon: Tags, label: 'Categories & Rules' },
+    { to: '/settings', icon: Settings, label: 'Settings & Accounts' },
   ];
 
   const NavContent = ({ onNavigate }: { onNavigate?: () => void }) => (

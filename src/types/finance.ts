@@ -40,11 +40,40 @@ export interface CategoryRule {
   caseSensitive?: boolean;
 }
 
+export interface CategoryBudget {
+  categoryId: string;
+  monthlyAmount: number;
+  rolloverEnabled: boolean;
+}
+
+export type BudgetStatusLevel = 'under' | 'warning' | 'danger' | 'over';
+
+export interface BudgetStatus {
+  categoryId: string;
+  budgeted: number;
+  spent: number;
+  remaining: number;
+  rolloverAmount: number;
+  effectiveBudget: number;
+  percentUsed: number;
+  status: BudgetStatusLevel;
+}
+
+export interface RecurringExpense {
+  description: string;
+  averageAmount: number;
+  frequency: number;
+  occurrenceCount: number;
+  categoryId: string | null;
+  lastDate: string;
+}
+
 export interface AppState {
   transactions: Transaction[];
   accounts: Account[];
   categories: Category[];
   rules: CategoryRule[];
+  budgets: CategoryBudget[];
   currency: string;
   version: string;
   lastModified: string;

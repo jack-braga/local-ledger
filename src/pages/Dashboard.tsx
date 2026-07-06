@@ -1,13 +1,21 @@
 import { useMemo } from 'react';
 import { useFinance } from '@/contexts/FinanceContext';
 import { useUIPreferences } from '@/contexts/UIPreferencesContext';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
-import { TrendingUp, TrendingDown, DollarSign, CreditCard } from 'lucide-react';
+import { TrendingUp, TrendingDown, DollarSign, CreditCard, Target, RefreshCw } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { NetWorthChart } from '@/components/NetWorthChart';
 import { CategorySpendingChart } from '@/components/CategorySpendingChart';
+import { CashFlowChart } from '@/components/CashFlowChart';
 import { getTransactionType } from '@/utils/categoryMatcher';
 import { TransactionFiltersComponent, applyTransactionFilters } from '@/components/TransactionFilters';
+import {
+  calculateAllBudgetStatuses,
+  calculateOverallBudgetAdherence,
+  detectRecurringExpenses,
+} from '@/utils/budgetCalculations';
 
 export default function Dashboard() {
   const { state } = useFinance();
@@ -140,6 +148,48 @@ export default function Dashboard() {
     ].filter(item => item.value > 0);
   }, [filteredTransactions]);
 
+  // Budget data for current month
+  const hasBudgets = state.budgets.length > 0;
+  const now = new Date();
+
+  const budgetStatuses = useMemo(() => {
+    if (!hasBudgets) return [];
+    return calculateAllBudgetStatuses(
+      now.getFullYear(),
+      now.getMonth(),
+      state.transactions,
+      state.budgets
+    );
+  }, [hasBudgets, state.transactions, state.budgets]);
+
+  const budgetAdherence = useMemo(
+    () => calculateOverallBudgetAdherence(budgetStatuses),
+    [budgetStatuses]
+  );
+
+  const topBudgetStatuses = useMemo(
+    () => [...budgetStatuses].sort((a, b) => b.spent - a.spent).slice(0, 5),
+    [budgetStatuses]
+  );
+
+  const categoriesMap = useMemo(
+    () => new Map(state.categories.map(c => [c.id, c])),
+    [state.categories]
+  );
+
+  // Recurring expense detection
+  const recurringExpenses = useMemo(
+    () => detectRecurringExpenses(state.transactions),
+    [state.transactions]
+  );
+
+  const totalMonthlyRecurring = useMemo(
+    () => recurringExpenses
+      .filter(e => e.frequency >= 25 && e.frequency <= 35)
+      .reduce((sum, e) => sum + Math.abs(e.averageAmount), 0),
+    [recurringExpenses]
+  );
+
   return (
     <div className="p-4 md:p-8 space-y-6 md:space-y-8">
       <div>
@@ -167,11 +217,11 @@ export default function Dashboard() {
           <CardContent className="space-y-2 text-sm">
             <p>Welcome to your finance dashboard! Here's how to get started:</p>
             <ol className="list-decimal list-inside space-y-1 ml-2">
-              <li>Click "Settings" in the sidebar to configure your accounts</li>
-              <li>Click "Categories" in the sidebar to add your categories, and set rules for how new transactions should be categorised</li>
-              <li>Click "Transactions" in the sidebar, and then click "Import CSV" to import your transactions from your bank</li>
+              <li>Go to "Settings & Accounts" to configure your bank accounts</li>
+              <li>Go to "Categories & Rules" to add categories, set rules, and configure budgets</li>
+              <li>Go to "Transactions" and click "Import CSV" to import from your bank</li>
               <li>Review and adjust categories in the Transactions page</li>
-              <li>Click "Dashboard" in the sidebar to see your financial overview (which is where you are now!)</li>
+              <li>Check "Budget" to track spending against your monthly budgets</li>
             </ol>
           </CardContent>
         </Card>
@@ -232,19 +282,73 @@ export default function Dashboard() {
           </CardContent>
         </Card>
 
+        {hasBudgets ? (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2 p-3 md:p-6 md:pb-2">
+              <CardTitle className="text-xs md:text-sm font-medium text-muted-foreground">Budget Health</CardTitle>
+              <Target className="h-4 w-4 text-primary hidden sm:block" />
+            </CardHeader>
+            <CardContent className="p-3 pt-0 md:p-6 md:pt-0">
+              <div className={cn(
+                "text-lg md:text-2xl font-bold font-mono",
+                budgetAdherence.adherencePercent > 25 ? "text-success" :
+                budgetAdherence.adherencePercent > 0 ? "text-warning" : "text-destructive"
+              )}>
+                {Math.round(budgetAdherence.adherencePercent)}% left
+              </div>
+              <p className="text-xs text-muted-foreground mt-1 hidden md:block">
+                ${budgetAdherence.totalSpent.toFixed(0)} of ${budgetAdherence.totalBudgeted.toFixed(0)}
+              </p>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2 p-3 md:p-6 md:pb-2">
+              <CardTitle className="text-xs md:text-sm font-medium text-muted-foreground">Transactions</CardTitle>
+              <CreditCard className="h-4 w-4 text-accent hidden sm:block" />
+            </CardHeader>
+            <CardContent className="p-3 pt-0 md:p-6 md:pt-0">
+              <div className="text-lg md:text-2xl font-bold font-mono">{stats.totalTransactions}</div>
+              {stats.uncategorized > 0 && (
+                <p className="text-xs text-warning mt-1">{stats.uncategorized} uncategorized</p>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
+      {/* Budget Progress Widget */}
+      {hasBudgets && topBudgetStatuses.length > 0 && (
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2 p-3 md:p-6 md:pb-2">
-            <CardTitle className="text-xs md:text-sm font-medium text-muted-foreground">Transactions</CardTitle>
-            <CreditCard className="h-4 w-4 text-accent hidden sm:block" />
+          <CardHeader>
+            <CardTitle>Budget Progress</CardTitle>
+            <CardDescription>Top categories this month</CardDescription>
           </CardHeader>
-          <CardContent className="p-3 pt-0 md:p-6 md:pt-0">
-            <div className="text-lg md:text-2xl font-bold font-mono">{stats.totalTransactions}</div>
-            {stats.uncategorized > 0 && (
-              <p className="text-xs text-warning mt-1">{stats.uncategorized} uncategorized</p>
-            )}
+          <CardContent className="space-y-3">
+            {topBudgetStatuses.map(status => {
+              const cat = categoriesMap.get(status.categoryId);
+              if (!cat) return null;
+              const statusColor = status.status === 'under' ? '[&>div]:bg-[hsl(var(--success))]' :
+                status.status === 'warning' ? '[&>div]:bg-[hsl(var(--warning))]' :
+                '[&>div]:bg-[hsl(var(--destructive))]';
+              return (
+                <div key={status.categoryId} className="space-y-1">
+                  <div className="flex justify-between text-sm">
+                    <div className="flex items-center gap-2">
+                      <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: cat.color || '#64748b' }} />
+                      <span className="truncate">{cat.name}</span>
+                    </div>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      ${status.spent.toFixed(0)} / ${status.effectiveBudget.toFixed(0)}
+                    </span>
+                  </div>
+                  <Progress value={Math.min(status.percentUsed, 100)} className={cn("h-2", statusColor)} />
+                </div>
+              );
+            })}
           </CardContent>
         </Card>
-      </div>
+      )}
 
       {/* Net Worth Chart */}
       <Card>
@@ -309,6 +413,42 @@ export default function Dashboard() {
             )}
           </CardContent>
         </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Cash Flow</CardTitle>
+            <CardDescription>Monthly income vs expenses</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <CashFlowChart transactions={filteredTransactions} />
+          </CardContent>
+        </Card>
+
+        {recurringExpenses.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <RefreshCw className="h-4 w-4" />
+                Recurring Expenses
+              </CardTitle>
+              <CardDescription>
+                Est. monthly: ${totalMonthlyRecurring.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                {recurringExpenses.slice(0, 8).map((expense, i) => (
+                  <div key={i} className="flex justify-between text-sm">
+                    <span className="truncate mr-4">{expense.description}</span>
+                    <span className="font-mono text-muted-foreground flex-shrink-0">
+                      ${Math.abs(expense.averageAmount).toFixed(2)}/mo
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
       </div>
     </div>
   );

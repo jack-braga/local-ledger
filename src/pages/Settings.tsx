@@ -119,8 +119,8 @@ export default function Settings() {
   return (
     <div className="p-4 md:p-8 space-y-6 md:space-y-8">
       <div>
-        <h1 className="text-2xl md:text-3xl font-bold">Settings</h1>
-        <p className="text-muted-foreground mt-1 text-sm md:text-base">Manage your application settings</p>
+        <h1 className="text-2xl md:text-3xl font-bold">Settings & Accounts</h1>
+        <p className="text-muted-foreground mt-1 text-sm md:text-base">Manage your application settings and accounts</p>
       </div>
 
       {/* Accounts Section */}

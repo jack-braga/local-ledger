@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useFinance } from '@/contexts/FinanceContext';
+import { useUIPreferences } from '@/contexts/UIPreferencesContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -16,7 +17,7 @@ import { getTransactionType } from '@/utils/categoryMatcher';
 
 export default function Categories() {
   const { state, dispatch } = useFinance();
-  const [activeTab, setActiveTab] = useState('categories');
+  const { categoriesActiveTab: activeTab, setCategoriesActiveTab: setActiveTab } = useUIPreferences();
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
   const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
@@ -25,6 +26,8 @@ export default function Categories() {
   // Category form state
   const [categoryName, setCategoryName] = useState('');
   const [categoryColor, setCategoryColor] = useState('#64748b');
+  const [budgetAmount, setBudgetAmount] = useState('');
+  const [budgetRollover, setBudgetRollover] = useState(false);
   
   // Rule form state
   const [ruleCategoryId, setRuleCategoryId] = useState('');
@@ -54,6 +57,8 @@ export default function Categories() {
     setEditingCategory(null);
     setCategoryName('');
     setCategoryColor(`#${Math.floor(Math.random() * 16777215).toString(16)}`);
+    setBudgetAmount('');
+    setBudgetRollover(false);
     setCategoryDialogOpen(true);
   };
 
@@ -61,6 +66,9 @@ export default function Categories() {
     setEditingCategory(category);
     setCategoryName(category.name);
     setCategoryColor(category.color || '#64748b');
+    const existingBudget = state.budgets.find(b => b.categoryId === category.id);
+    setBudgetAmount(existingBudget ? String(existingBudget.monthlyAmount) : '');
+    setBudgetRollover(existingBudget?.rolloverEnabled ?? false);
     setCategoryDialogOpen(true);
   };
 
@@ -74,7 +82,10 @@ export default function Categories() {
       return;
     }
 
+    let categoryId: string;
+
     if (editingCategory) {
+      categoryId = editingCategory.id;
       dispatch({
         type: 'UPDATE_CATEGORY',
         id: editingCategory.id,
@@ -88,8 +99,9 @@ export default function Categories() {
         description: `${categoryName} has been updated`,
       });
     } else {
+      categoryId = `cat-${Date.now()}`;
       const newCategory: Category = {
-        id: `cat-${Date.now()}`,
+        id: categoryId,
         name: categoryName.trim(),
         color: categoryColor,
       };
@@ -99,6 +111,22 @@ export default function Categories() {
         description: `${categoryName} has been created`,
       });
     }
+
+    // Handle budget
+    const parsedBudget = parseFloat(budgetAmount);
+    if (parsedBudget > 0) {
+      dispatch({
+        type: 'SET_BUDGET',
+        budget: { categoryId, monthlyAmount: parsedBudget, rolloverEnabled: budgetRollover },
+      });
+    } else {
+      // Remove budget if cleared
+      const hadBudget = state.budgets.some(b => b.categoryId === categoryId);
+      if (hadBudget) {
+        dispatch({ type: 'DELETE_BUDGET', categoryId });
+      }
+    }
+
     setCategoryDialogOpen(false);
   };
 
@@ -402,6 +430,21 @@ export default function Categories() {
                   <p className="text-xs text-muted-foreground">{count} transactions</p>
                   <p className="text-xs text-muted-foreground mt-1">{ruleCount} rule{ruleCount !== 1 ? 's' : ''}</p>
                 </div>
+                {(() => {
+                  const budget = state.budgets.find(b => b.categoryId === category.id);
+                  if (!budget) return null;
+                  return (
+                    <div className="mt-2 pt-2 border-t">
+                      <p className="text-xs text-muted-foreground">Budget</p>
+                      <p className="text-sm font-mono font-medium">
+                        ${budget.monthlyAmount.toLocaleString('en-AU', { minimumFractionDigits: 2 })}/mo
+                      </p>
+                      {budget.rolloverEnabled && (
+                        <Badge variant="outline" className="mt-1 text-xs">Rollover</Badge>
+                      )}
+                    </div>
+                  );
+                })()}
               </CardContent>
             </Card>
           );
@@ -508,8 +551,8 @@ export default function Categories() {
     <div className="p-4 md:p-8 space-y-4 md:space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl md:text-3xl font-bold">Categories</h1>
-          <p className="text-muted-foreground mt-1 text-sm md:text-base">Manage transaction categories and rules</p>
+          <h1 className="text-2xl md:text-3xl font-bold">Categories & Rules</h1>
+          <p className="text-muted-foreground mt-1 text-sm md:text-base">Manage transaction categories, rules, and budgets</p>
         </div>
         <Button onClick={activeTab === 'rules' ? handleCreateRule : handleCreateCategory} className="w-full sm:w-auto">
           <Plus className="h-4 w-4 mr-2" />
@@ -565,6 +608,27 @@ export default function Categories() {
                   className="flex-1"
                 />
               </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="category-budget">Monthly Budget (optional)</Label>
+              <Input
+                id="category-budget"
+                type="number"
+                step="0.01"
+                min="0"
+                value={budgetAmount}
+                onChange={(e) => setBudgetAmount(e.target.value)}
+                placeholder="0.00"
+              />
+            </div>
+            <div className="flex items-center space-x-2">
+              <Switch
+                id="budget-rollover"
+                checked={budgetRollover}
+                onCheckedChange={setBudgetRollover}
+                disabled={!budgetAmount || parseFloat(budgetAmount) <= 0}
+              />
+              <Label htmlFor="budget-rollover" className="text-sm">Roll over unused budget</Label>
             </div>
           </div>
           <DialogFooter>

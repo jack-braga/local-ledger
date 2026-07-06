@@ -16,6 +16,7 @@ interface SerializedFilters {
 interface StoredPreferences {
   isCompressed: boolean;
   filters: SerializedFilters;
+  categoriesActiveTab: string;
 }
 
 const DEFAULT_FILTERS: TransactionFilters = {
@@ -45,25 +46,27 @@ function deserializeFilters(stored: SerializedFilters): TransactionFilters {
   };
 }
 
-function loadPreferences(): { isCompressed: boolean; filters: TransactionFilters } {
+function loadPreferences(): { isCompressed: boolean; filters: TransactionFilters; categoriesActiveTab: string } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { isCompressed: false, filters: DEFAULT_FILTERS };
+    if (!raw) return { isCompressed: false, filters: DEFAULT_FILTERS, categoriesActiveTab: 'categories' };
     const stored: StoredPreferences = JSON.parse(raw);
     return {
       isCompressed: stored.isCompressed ?? false,
       filters: stored.filters ? deserializeFilters(stored.filters) : DEFAULT_FILTERS,
+      categoriesActiveTab: stored.categoriesActiveTab ?? 'categories',
     };
   } catch {
-    return { isCompressed: false, filters: DEFAULT_FILTERS };
+    return { isCompressed: false, filters: DEFAULT_FILTERS, categoriesActiveTab: 'categories' };
   }
 }
 
-function savePreferences(isCompressed: boolean, filters: TransactionFilters) {
+function savePreferences(isCompressed: boolean, filters: TransactionFilters, categoriesActiveTab: string) {
   try {
     const data: StoredPreferences = {
       isCompressed,
       filters: serializeFilters(filters),
+      categoriesActiveTab,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
@@ -76,6 +79,8 @@ interface UIPreferencesContextType {
   setIsCompressed: (value: boolean) => void;
   filters: TransactionFilters;
   setFilters: (filters: TransactionFilters) => void;
+  categoriesActiveTab: string;
+  setCategoriesActiveTab: (value: string) => void;
 }
 
 const UIPreferencesContext = createContext<UIPreferencesContextType | null>(null);
@@ -84,11 +89,12 @@ export function UIPreferencesProvider({ children }: { children: ReactNode }) {
   const initial = loadPreferences();
   const [isCompressed, setIsCompressedRaw] = useState(initial.isCompressed);
   const [filters, setFiltersRaw] = useState(initial.filters);
+  const [categoriesActiveTab, setCategoriesActiveTabRaw] = useState(initial.categoriesActiveTab);
 
   // Persist on change
   useEffect(() => {
-    savePreferences(isCompressed, filters);
-  }, [isCompressed, filters]);
+    savePreferences(isCompressed, filters, categoriesActiveTab);
+  }, [isCompressed, filters, categoriesActiveTab]);
 
   const setIsCompressed = useCallback((value: boolean) => {
     setIsCompressedRaw(value);
@@ -98,8 +104,12 @@ export function UIPreferencesProvider({ children }: { children: ReactNode }) {
     setFiltersRaw(newFilters);
   }, []);
 
+  const setCategoriesActiveTab = useCallback((value: string) => {
+    setCategoriesActiveTabRaw(value);
+  }, []);
+
   return (
-    <UIPreferencesContext.Provider value={{ isCompressed, setIsCompressed, filters, setFilters }}>
+    <UIPreferencesContext.Provider value={{ isCompressed, setIsCompressed, filters, setFilters, categoriesActiveTab, setCategoriesActiveTab }}>
       {children}
     </UIPreferencesContext.Provider>
   );

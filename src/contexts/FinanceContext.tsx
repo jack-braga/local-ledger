@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useReducer, useEffect, useRef, useState, ReactNode } from 'react';
-import { AppState, Transaction, Account, Category, CategoryRule, TransactionType } from '@/types/finance';
+import { AppState, Transaction, Account, Category, CategoryRule, CategoryBudget, TransactionType } from '@/types/finance';
 import { loadState, saveState } from '@/lib/db';
 
 type Action =
@@ -18,6 +18,8 @@ type Action =
   | { type: 'DELETE_RULE'; id: string }
   | { type: 'REORDER_RULES'; ruleIds: string[] }
   | { type: 'UPDATE_CURRENCY'; currency: string }
+  | { type: 'SET_BUDGET'; budget: CategoryBudget }
+  | { type: 'DELETE_BUDGET'; categoryId: string }
   | { type: 'IMPORT_STATE'; state: AppState }
   | { type: 'RESET_STATE' };
 
@@ -26,6 +28,7 @@ const initialState: AppState = {
   accounts: [],
   categories: [],
   rules: [],
+  budgets: [],
   currency: 'AUD',
   version: '1.0.0',
   lastModified: new Date().toISOString(),
@@ -112,8 +115,9 @@ function financeReducer(state: AppState, action: Action): AppState {
         return {
           ...state,
           categories: state.categories.filter(c => c.id !== action.id),
-          // Cascade delete: remove all rules associated with this category
+          // Cascade delete: remove all rules and budgets associated with this category
           rules: state.rules.filter(r => r.categoryId !== action.id),
+          budgets: state.budgets.filter(b => b.categoryId !== action.id),
         };
 
       case 'ADD_RULE':
@@ -155,9 +159,26 @@ function financeReducer(state: AppState, action: Action): AppState {
           currency: action.currency,
         };
 
+      case 'SET_BUDGET': {
+        const exists = state.budgets.some(b => b.categoryId === action.budget.categoryId);
+        return {
+          ...state,
+          budgets: exists
+            ? state.budgets.map(b => b.categoryId === action.budget.categoryId ? action.budget : b)
+            : [...state.budgets, action.budget],
+        };
+      }
+
+      case 'DELETE_BUDGET':
+        return {
+          ...state,
+          budgets: state.budgets.filter(b => b.categoryId !== action.categoryId),
+        };
+
       case 'IMPORT_STATE':
         return {
           ...action.state,
+          budgets: action.state.budgets || [],
           currency: action.state.currency || 'AUD',
           version: action.state.version || '1.0.0',
           lastModified: new Date().toISOString(),
@@ -242,6 +263,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     const parsed = JSON.parse(text) as AppState;
     const importedState: AppState = {
       ...parsed,
+      budgets: parsed.budgets || [],
       currency: parsed.currency || 'AUD',
       version: parsed.version || '1.0.0',
       lastModified: new Date().toISOString(),
