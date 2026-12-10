@@ -37,10 +37,26 @@ dedicated transfer type, so keep transfers and card payments **uncategorised** o
 category you don't budget. (An explicit "exclude from budgets" flag is on the
 [roadmap](../ROADMAP.md).)
 
-## This month (the default view)
+## Choosing the period (shared with Dashboard and Transactions)
 
-The Budget page opens on **This month**, because "how am I doing right now?" is the question most
-visits ask. For each category you see spent vs budget, what's left, a **daily allowance**
+The Budget page has **no date or account control of its own** — it uses the same filters as the
+Dashboard and Transactions pages, so all three always show the same period and accounts. The
+buttons at the top (*This month, Last month, 3 / 6 / 12 months, All time*) and the ‹ › month
+stepper simply set that shared filter; the Filters card below them is the same card as on the other
+pages (minus the type/category filters, which don't apply to budgets).
+
+Budgets are monthly, so any date range is **widened to the whole months it touches**
+(e.g. 15 Nov – 10 Dec reviews November and December). *All time* reviews every month from your first
+transaction to now. The shared presets are calendar-aligned everywhere — "Last 3 months" in mid-December
+means 1 October – 31 December on every page.
+
+If your latest transaction is more than a few days old, the page says so: when you haven't imported
+this month's statements yet, "this month" figures are low for a boring reason, not because you're
+under budget.
+
+## This month
+
+For the current month, each category you see spent vs budget, what's left, a **daily allowance**
 (left ÷ days remaining, counting today), and — when you're spending faster than an even pace —
 the **projected month-end** spend at the current rate. A marker on each bar shows where an even
 pace would be today. The projection is a straight line, so treat it as a guide: lumpy costs (rent on
@@ -78,27 +94,32 @@ covers** — this is a one-way display transform and never changes the shared fi
 
 ## Shared filters
 
-The Budget page respects two of the cross-page filters:
+- **Accounts** — budgets are computed only from the selected accounts (e.g. just the spending
+  accounts, leaving out savings and investments).
+- **Date range** — sets the months reviewed (see *Choosing the period* above).
 
-- **Accounts** — budgets are computed only from the selected accounts.
-- **Date range** — until you pick a range on the Budget page itself, the page follows the shared
-  date filter (snapped to whole months); with no date filter it shows This month. Once you choose
-  a range here it's remembered; **Reset** goes back to following the filter. (Older versions saved
-  the range automatically on first visit, which froze it — that saved value is now ignored.)
+Transaction-type and category filters are hidden on the Budget page — budgeting is inherently
+per-category and expense-side — but they stay applied on the other pages.
 
-Transaction-type and category filters are intentionally ignored here — budgeting is
-inherently per-category and expense-side.
+## Status
 
-## Status thresholds
+| Period | Green "On track" | Amber "Ahead of pace" | Red "Over" |
+| --- | --- | --- | --- |
+| A finished month, or an average of finished months | ≤ 100% of budget | — | > 100% |
+| The in-progress month | spending at or below an even pace (+10% tolerance) | spending faster than an even pace | > 100% |
 
-Progress colour is driven by percent of budget used:
+So 96% of budget for a finished month is simply *on track* (fixed costs like rent and subscriptions
+always sit near 100%), while 60% used by the 5th is flagged as *ahead of pace*. When a category is
+over, the row says by how much ("$219 over per month on average (283%)") and the bar shows a tick
+where the budget ran out.
 
-| Used | Status |
-| --- | --- |
-| < 75% | under (green) |
-| 75–90% | warning (amber) |
-| 90–100% | danger (red) |
-| > 100% | over (red) |
+### Weekly and fortnightly bills
+
+Budgets are per calendar month, but a weekly bill lands 4 or 5 times a month. A $325/week rent
+budgeted at $1,410/month (= 325 × 52 ÷ 12) reads *over* in 5-payment months and *under* in
+4-payment months, even though it is exactly on budget across the year. Use the multi-month
+(average) view for these categories; native weekly/fortnightly budgets are on the
+[roadmap](../ROADMAP.md).
 
 ## Recurring expenses
 
@@ -113,6 +134,7 @@ counts as ≈ $43/month), so non-monthly items are no longer undercounted.
   averaging, recurring detection). Unit-tested in `budgetCalculations.test.ts`.
 - `src/lib/budgetStatus.ts` — status → colour class helpers shared by the Budget page and
   Dashboard.
-- `src/utils/budgetRange.ts` — range presets and seeding from the shared date filter.
+- `src/utils/budgetRange.ts` — maps the shared date filter to whole months.
+- `src/utils/datePresets.ts` — the calendar-aligned presets shared by every page's date filter.
 - `src/components/BudgetAmountEditor.tsx` — the inline set/edit/remove popover.
 - `src/pages/Budget.tsx` — the Budget page UI.

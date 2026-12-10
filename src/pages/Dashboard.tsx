@@ -23,6 +23,7 @@ import {
   monthlyEquivalent,
   totalMonthlyRecurring,
   toMonthKey,
+  monthElapsedFraction,
 } from '@/utils/budgetCalculations';
 import { budgetProgressColorClass } from '@/lib/budgetStatus';
 import { formatCurrency, formatCurrency0 } from '@/lib/format';
@@ -73,11 +74,13 @@ export default function Dashboard() {
         return { earliest, latest };
       };
 
-      // If BOTH dates are explicitly set, use them directly
+      // If BOTH dates are explicitly set, use them directly — but never count days
+      // that haven't happened yet (month presets end on the last day of the month).
       if (filters.dateRange.startDate && filters.dateRange.endDate) {
+        const today = new Date();
         return {
           start: filters.dateRange.startDate,
-          end: filters.dateRange.endDate
+          end: filters.dateRange.endDate > today ? today : filters.dateRange.endDate,
         };
       }
 
@@ -145,7 +148,7 @@ export default function Dashboard() {
     if (!hasBudgets) return [];
     const index = buildSpendIndex(state.transactions, filters.accountIds);
     const month = { year: now.getFullYear(), month: now.getMonth() };
-    return calculateAllRangeBudgetStatuses(state.budgets, [month], index, currentMonthKey);
+    return calculateAllRangeBudgetStatuses(state.budgets, [month], index, currentMonthKey, monthElapsedFraction(now));
   }, [hasBudgets, state.transactions, state.budgets, filters.accountIds, now, currentMonthKey]);
 
   const budgetAdherence = useMemo(

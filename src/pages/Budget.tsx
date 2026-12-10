@@ -4,17 +4,16 @@ import { useFinance } from '@/contexts/FinanceContext';
 import { useUIPreferences } from '@/contexts/UIPreferencesContext';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Input } from '@/components/ui/input';
+import { TransactionFiltersComponent } from '@/components/TransactionFilters';
 import { CategoryDot } from '@/components/CategorySelect';
 import { BudgetAmountEditor } from '@/components/BudgetAmountEditor';
 import { cn } from '@/lib/utils';
 import { budgetProgressColorClass, budgetTextColorClass, budgetStatusMeta } from '@/lib/budgetStatus';
 import { formatCurrency, formatCurrency0 } from '@/lib/format';
-import { ChevronDown, Wallet, AlertTriangle, Info, Pencil, Plus, Tags } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Wallet, AlertTriangle, Info, Pencil, Plus, Tags, CalendarClock } from 'lucide-react';
+import { format, parseISO } from 'date-fns';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { BudgetStatusLevel, Category } from '@/types/finance';
 import {
@@ -32,17 +31,22 @@ import {
   MONTH_ABBR,
   RangeBudgetStatus,
 } from '@/utils/budgetCalculations';
-import {
-  RangePreset,
-  PRESET_LABELS,
-  presetRange,
-  rangeLabel,
-  deriveSeedFromFilter,
-  isDateFilterSnapped,
-  formatFilterRange,
-  monthsBack,
-} from '@/utils/budgetRange';
+import { budgetMonthsForFilter, rangeLabel, isDateFilterSnapped, formatFilterRange, monthsBack } from '@/utils/budgetRange';
 import { DEFAULT_FILTERS, UNCATEGORIZED_FILTER_ID } from '@/utils/transactionFilters';
+import { DatePresetId, isSingleWholeMonth, matchDatePreset, presetDateRange, shiftWholeMonth } from '@/utils/datePresets';
+
+/** Quick period buttons on the Budget page. They set the SHARED date filter (same as Dashboard/Transactions). */
+const QUICK_PERIODS: { id: DatePresetId | 'all'; label: string }[] = [
+  { id: 'thisMonth', label: 'This month' },
+  { id: 'lastMonth', label: 'Last month' },
+  { id: 'last3Months', label: '3 months' },
+  { id: 'last6Months', label: '6 months' },
+  { id: 'last12Months', label: '12 months' },
+  { id: 'all', label: 'All time' },
+];
+
+/** Data older than this (days before today) triggers the "import recent statements" notice. */
+const STALE_DATA_DAYS = 3;
 
 /** Months used to suggest a starting budget for a category. */
 const SUGGESTION_LOOKBACK_MONTHS = 3;
@@ -69,9 +73,20 @@ function BudgetBar({
   paceFraction?: number;
   label: string;
 }) {
+  // Over budget: the bar is full and a tick marks where the budget ran out, so
+  // 105% and 280% look different.
+  const budgetMark = percent > 100 ? 100 / percent : undefined;
   return (
     <div className="relative">
       <Progress value={Math.min(percent, 100)} aria-label={label} className={cn('h-3', budgetProgressColorClass(level))} />
+      {budgetMark !== undefined && (
+        <div
+          className="absolute -top-1 -bottom-1 w-0.5 bg-background rounded"
+          style={{ left: `${budgetMark * 100}%` }}
+          title="Budget"
+          aria-hidden
+        />
+      )}
       {paceFraction !== undefined && paceFraction < 1 && (
         <div
           className="absolute -top-0.5 -bottom-0.5 w-0.5 bg-foreground/60 rounded"
@@ -110,31 +125,55 @@ function Tile({
 
 export default function Budget() {
   const { state, dispatch } = useFinance();
-  const { filters, setFilters, budgetRange, setBudgetRange } = useUIPreferences();
+  const { filters, setFilters } = useUIPreferences();
   const navigate = useNavigate();
 
   // Stable "now" for the lifetime of the page (deterministic memo deps).
   const [now] = useState(() => new Date());
   const currentMonthKey = toMonthKey(now.getFullYear(), now.getMonth());
 
-  // Until you pick a range here, the page follows the shared date filter
-  // (snapped to whole months), defaulting to This month.
-  const seed = useMemo(() => deriveSeedFromFilter(filters.dateRange, now), [filters.dateRange, now]);
-  const range = budgetRange ?? seed;
-  const preset = range.preset as RangePreset;
-  const setRange = (next: Partial<typeof range>) => setBudgetRange({ ...range, ...next });
-
-  const months = useMemo(() => {
-    const { start, end } = presetRange(preset, now, range.customStart, range.customEnd);
-    return enumerateMonths(start, end);
-  }, [preset, now, range.customStart, range.customEnd]);
-
+  const elapsed = monthElapsedFraction(now);
   const accountIds = filters.accountIds;
+
+  // Data bounds (respecting the account filter) — for "All time" and the staleness notice.
+  const { earliest, latest } = useMemo(() => {
+    const accounts = accountIds.length ? new Set(accountIds) : null;
+    let min: string | null = null;
+    let max: string | null = null;
+    for (const t of state.transactions) {
+      if (accounts && !accounts.has(t.accountId)) continue;
+      if (!min || t.date < min) min = t.date;
+      if (!max || t.date > max) max = t.date;
+    }
+    return { earliest: min ? parseISO(min) : null, latest: max ? parseISO(max) : null };
+  }, [state.transactions, accountIds]);
+
+  // The Budget page reviews the SHARED date filter, widened to whole months.
+  const months = useMemo(() => {
+    const { start, end } = budgetMonthsForFilter(filters.dateRange, earliest, now);
+    return enumerateMonths(start, end);
+  }, [filters.dateRange, earliest, now]);
+
+  const setPeriod = (id: DatePresetId | 'all') => {
+    const range = id === 'all' ? null : presetDateRange(id, now);
+    setFilters({ ...filters, dateRange: { startDate: range?.start ?? null, endDate: range?.end ?? null } });
+  };
+  const stepMonth = (delta: number) => {
+    const anchor = filters.dateRange.startDate ?? now;
+    const { start, end } = shiftWholeMonth(anchor, delta);
+    setFilters({ ...filters, dateRange: { startDate: start, endDate: end } });
+  };
+  const activePeriod: DatePresetId | 'all' | null =
+    !filters.dateRange.startDate && !filters.dateRange.endDate
+      ? 'all'
+      : matchDatePreset(filters.dateRange.startDate, filters.dateRange.endDate, now);
+  const singleWholeMonth = isSingleWholeMonth(filters.dateRange.startDate, filters.dateRange.endDate);
+
   const index = useMemo(() => buildSpendIndex(state.transactions, accountIds), [state.transactions, accountIds]);
 
   const budgetStatuses = useMemo(
-    () => calculateAllRangeBudgetStatuses(state.budgets, months, index, currentMonthKey),
-    [state.budgets, months, index, currentMonthKey],
+    () => calculateAllRangeBudgetStatuses(state.budgets, months, index, currentMonthKey, elapsed),
+    [state.budgets, months, index, currentMonthKey, elapsed],
   );
   const overall = useMemo(() => calculateOverallAdherence(budgetStatuses), [budgetStatuses]);
   const categoriesMap = useMemo(() => new Map(state.categories.map(c => [c.id, c])), [state.categories]);
@@ -157,9 +196,17 @@ export default function Budget() {
         spent: months.reduce((sum, { year, month }) => sum + netSpentInMonth(index, category.id, toMonthKey(year, month)), 0),
         suggestion: suggestMonthlyBudget(index, category.id, suggestionMonths),
       }))
-      .filter(item => item.spent > 0 || item.suggestion > 0)
+      // With budgets set, only list categories actually spent on in this period; on the
+      // empty state, also list ones with recent history so there's something to set.
+      .filter(item => item.spent > 0 || (state.budgets.length === 0 && item.suggestion > 0))
       .sort((a, b) => b.spent - a.spent || b.suggestion - a.suggestion);
-  }, [state.categories, budgetsByCategory, months, index, suggestionMonths]);
+  }, [state.categories, state.budgets.length, budgetsByCategory, months, index, suggestionMonths]);
+
+  // Recent-average suggestion for categories that already have a budget (to recalibrate).
+  const budgetSuggestions = useMemo(
+    () => new Map(state.budgets.map(b => [b.categoryId, suggestMonthlyBudget(index, b.categoryId, suggestionMonths)])),
+    [state.budgets, index, suggestionMonths],
+  );
 
   // Spending that no budget can see because it has no category.
   const uncategorised = useMemo(() => {
@@ -181,7 +228,10 @@ export default function Budget() {
   const isSingleMonth = months.length === 1;
   const isCurrentMonthOnly = isSingleMonth && toMonthKey(months[0].year, months[0].month) === currentMonthKey;
   const includesCurrentMonth = months.some(m => toMonthKey(m.year, m.month) === currentMonthKey);
-  const elapsed = monthElapsedFraction(now);
+  // Is the data behind? (e.g. it's 10 Dec but the last import ended 30 Nov)
+  const staleDays = latest ? Math.floor((now.getTime() - latest.getTime()) / 86_400_000) : null;
+  const dataIsStale = includesCurrentMonth && staleDays !== null && staleDays > STALE_DATA_DAYS;
+  const hasCurrentMonthData = latest !== null && toMonthKey(latest.getFullYear(), latest.getMonth()) === currentMonthKey;
 
   // Current-month totals (when the range includes it).
   const thisMonth = useMemo(() => {
@@ -208,9 +258,7 @@ export default function Budget() {
   );
 
   const [unbudgetedOpen, setUnbudgetedOpen] = useState(false);
-  const activeAccounts =
-    accountIds.length > 0 ? state.accounts.filter(a => accountIds.includes(a.id)).map(a => a.name) : [];
-  const showSnapNote = !budgetRange && isDateFilterSnapped(filters.dateRange);
+  const showSnapNote = isDateFilterSnapped(filters.dateRange);
 
   const saveBudget = (categoryId: string, monthlyAmount: number) =>
     dispatch({ type: 'SET_BUDGET', budget: { categoryId, monthlyAmount } });
@@ -319,7 +367,12 @@ export default function Budget() {
             {pace.aheadOfPace && cur.spent <= status.monthlyBudget && ` · on pace for ${formatCurrency0(pace.projected)}`}
           </p>
         )}
-        {!isSingleMonth && cur && (
+        {!pace && displaySpent > status.monthlyBudget && (
+          <p className="text-xs text-destructive">
+            {formatCurrency(displaySpent - status.monthlyBudget)} over{!isSingleMonth && ' per month on average'} ({Math.round(percent)}%)
+          </p>
+        )}
+        {!isSingleMonth && cur && hasCurrentMonthData && (
           <p className="text-xs text-muted-foreground">
             This month so far: {formatCurrency(cur.spent)} ({Math.round(cur.percentUsed)}%)
           </p>
@@ -331,6 +384,7 @@ export default function Budget() {
       <BudgetAmountEditor
         categoryName={cat.name}
         amount={status.monthlyBudget}
+        suggestion={budgetSuggestions.get(cat.id) || undefined}
         onSave={amount => saveBudget(cat.id, amount)}
         onRemove={() => removeBudget(cat.id)}
         trigger={
@@ -462,55 +516,49 @@ export default function Budget() {
   return (
     <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-bold">Budget</h1>
-            <p className="text-muted-foreground mt-1 text-sm md:text-base">Track your spending against monthly budgets</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={preset} onValueChange={v => setRange({ preset: v })}>
-              <SelectTrigger className="w-[170px]" aria-label="Budget date range">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(Object.keys(PRESET_LABELS) as RangePreset[]).map(key => (
-                  <SelectItem key={key} value={key}>
-                    {PRESET_LABELS[key]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {preset === 'custom' && (
-              <div className="flex items-center gap-2">
-                <Input
-                  type="month"
-                  aria-label="Start month"
-                  value={range.customStart}
-                  max={range.customEnd}
-                  onChange={e => setRange({ customStart: e.target.value })}
-                  className="w-[150px]"
-                />
-                <span className="text-muted-foreground text-sm">to</span>
-                <Input
-                  type="month"
-                  aria-label="End month"
-                  value={range.customEnd}
-                  min={range.customStart}
-                  onChange={e => setRange({ customEnd: e.target.value })}
-                  className="w-[150px]"
-                />
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold">Budget</h1>
+          <p className="text-muted-foreground mt-1 text-sm md:text-base">Track your spending against monthly budgets</p>
+        </div>
+        <div>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Budget period">
+            {singleWholeMonth && (
+              <div className="flex items-center rounded-md border">
+                <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => stepMonth(-1)} aria-label="Previous month">
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <span className="px-2 text-sm font-medium min-w-[7.5rem] text-center">
+                  {format(filters.dateRange.startDate!, 'MMMM yyyy')}
+                </span>
+                <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => stepMonth(1)} aria-label="Next month">
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
               </div>
             )}
-            {budgetRange && (
-              <Button variant="ghost" size="sm" onClick={() => setBudgetRange(null)} title="Follow the shared date filter again">
-                Reset
+            {QUICK_PERIODS.map(p => (
+              <Button
+                key={p.id}
+                size="sm"
+                variant={activePeriod === p.id ? 'default' : 'outline'}
+                onClick={() => setPeriod(p.id)}
+                aria-pressed={activePeriod === p.id}
+              >
+                {p.label}
               </Button>
-            )}
+            ))}
           </div>
         </div>
+
+        <TransactionFiltersComponent
+          filters={filters}
+          onFiltersChange={setFilters}
+          sections={{ types: false, categories: false }}
+          note="These are the same filters as Dashboard and Transactions — changing them here changes them everywhere. Budgets work in whole months, so a date range is widened to the months it touches."
+        />
+
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-            <span>
+            <span className="font-medium text-foreground">
               {rangeLabel(months)} · {months.length} month{months.length !== 1 ? 's' : ''}
             </span>
             {includesCurrentMonth && !isSingleMonth && (
@@ -519,23 +567,24 @@ export default function Budget() {
                 Averages use complete months only; this month is shown separately.
               </span>
             )}
-            {activeAccounts.length > 0 && (
-              <Badge variant="outline" className="text-xs">
-                Accounts: {activeAccounts.length <= 2 ? activeAccounts.join(', ') : `${activeAccounts.length} selected`}
-              </Badge>
-            )}
           </div>
           {showSnapNote && (
             <p className="text-xs text-muted-foreground">
-              Following your date filter ({formatFilterRange(filters.dateRange)}), widened to whole months.
-            </p>
-          )}
-          {activeAccounts.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              Showing selected accounts only — change this in the Transactions or Dashboard filters.
+              Your date filter ({formatFilterRange(filters.dateRange)}) is shown as whole months.
             </p>
           )}
         </div>
+
+        {dataIsStale && latest && (
+          <div className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/5 px-4 py-3 text-sm" role="status">
+            <CalendarClock className="h-4 w-4 text-warning mt-0.5 shrink-0" />
+            <span>
+              Your latest transaction is from <strong>{format(latest, 'd MMM yyyy')}</strong>
+              {hasCurrentMonthData ? '' : ` — nothing has been imported for ${format(now, 'MMMM')} yet`}. This month's
+              figures will be low until you import recent statements.
+            </span>
+          </div>
+        )}
       </div>
 
       {months.length === 0 ? (

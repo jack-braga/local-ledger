@@ -9,7 +9,7 @@ interface BudgetAmountEditorProps {
   categoryName: string;
   /** Current monthly budget, or undefined when none is set. */
   amount: number | undefined;
-  /** Pre-filled suggestion (e.g. average monthly spend) when no budget exists yet. */
+  /** Recent average monthly spend: pre-filled when no budget exists, offered as a one-click option otherwise. */
   suggestion?: number;
   onSave: (amount: number) => void;
   onRemove?: () => void;
@@ -60,9 +60,14 @@ export function BudgetAmountEditor({ categoryName, amount, suggestion, onSave, o
               aria-invalid={!!error}
             />
             {error && <p className="text-xs text-destructive">{error}</p>}
-            {suggestion !== undefined && suggestion > 0 && amount === undefined && (
-              <p className="text-xs text-muted-foreground">
-                Suggested from your recent average: {formatCurrency(suggestion, { decimals: 0 })}
+            {suggestion !== undefined && suggestion > 0 && (
+              <p className="text-xs text-muted-foreground flex items-center gap-1 flex-wrap">
+                Your last 3 months averaged ~{formatCurrency(suggestion, { decimals: 0 })}/mo
+                {amount !== undefined && suggestion !== amount && (
+                  <button type="button" className="underline text-primary" onClick={() => setValue(String(suggestion))}>
+                    use this
+                  </button>
+                )}
               </p>
             )}
           </div>

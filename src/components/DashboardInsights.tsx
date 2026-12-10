@@ -63,7 +63,7 @@ export function MonthInsights({ transactions, budgets, recurring, categoriesById
     if (budgets.length === 0) return null;
     const index = buildSpendIndex(transactions, accountIds);
     const month = { year: now.getFullYear(), month: now.getMonth() };
-    const statuses = calculateAllRangeBudgetStatuses(budgets, [month], index, toMonthKey(month.year, month.month));
+    const statuses = calculateAllRangeBudgetStatuses(budgets, [month], index, toMonthKey(month.year, month.month), monthElapsedFraction(now));
     const left = statuses.reduce((sum, s) => sum + Math.max(0, s.monthlyBudget - s.totalSpent), 0);
     return { left, perDay: left / daysLeftInMonth(now) };
   }, [budgets, transactions, accountIds, now]);

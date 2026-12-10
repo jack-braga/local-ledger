@@ -201,6 +201,31 @@ describe('CSV import', () => {
 });
 
 describe('budget', () => {
+  it('uses the same period and account filters as the other pages', async () => {
+    const user = await renderApp('/budget');
+    await user.click(await screen.findByRole('button', { name: 'Last month' }));
+    expect(screen.getByTestId('filter-summary')).toHaveTextContent(/^Last month · All accounts$/);
+    expect(screen.getByRole('button', { name: 'Previous month' })).toBeInTheDocument();
+
+    // The other pages pick up the same period from the shared filter.
+    window.location.hash = '#/transactions';
+    expect(await screen.findByText('View and categorize your transactions')).toBeInTheDocument();
+    expect(screen.getByTestId('filter-summary')).toHaveTextContent(/^Last month/);
+  });
+
+  it('warns when the data stops before the current month', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 4, 20)); // 20 May 2026; seed data ends 31 Mar
+    try {
+      await renderApp('/budget');
+      await screen.findByRole('button', { name: 'This month' });
+      await userEvent.setup().click(screen.getByRole('button', { name: 'This month' }));
+      expect(await screen.findByText(/nothing has been imported for May yet/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('edits a budget inline on the Budget page', async () => {
     const user = await renderApp('/budget');
     await user.click(await screen.findByRole('button', { name: 'Edit Groceries budget' }));

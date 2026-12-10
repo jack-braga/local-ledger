@@ -46,7 +46,8 @@ export interface CategoryBudget {
   monthlyAmount: number;
 }
 
-export type BudgetStatusLevel = 'under' | 'warning' | 'danger' | 'over';
+/** under = fine · warning = in-progress month ahead of an even pace · over = over budget. */
+export type BudgetStatusLevel = 'under' | 'warning' | 'over';
 
 export interface RecurringExpense {
   description: string;

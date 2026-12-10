@@ -1,5 +1,5 @@
 import * as React from "react";
-import { format, startOfDay, endOfDay, subDays } from "date-fns";
+import { DATE_PRESETS, DatePresetId, describeDateRange, matchDatePreset, presetDateRange } from "@/utils/datePresets";
 import { CalendarIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -27,17 +27,6 @@ interface DateRangePickerProps {
   showCompare?: boolean;
 }
 
-const PRESET_RANGES: Array<{ label: string; value: number | "clear" }> = [
-  { label: "Clear", value: "clear" },
-  { label: "Today", value: 0 },
-  { label: "Yesterday", value: 1 },
-  { label: "Last 7 days", value: 7 },
-  { label: "Last 14 days", value: 14 },
-  { label: "Last 30 days", value: 30 },
-  { label: "Last 90 days", value: 90 },
-  { label: "Last 6 months", value: 180 },
-  { label: "Last year", value: 365 },
-];
 
 export function DateRangePicker({
   onUpdate,
@@ -83,42 +72,17 @@ export function DateRangePicker({
     return undefined;
   }, [dateFrom, dateTo]);
 
-  const handlePresetClick = (value: number | "clear") => {
-    // Handle Clear preset
-    if (value === "clear") {
-      onUpdate({
-        dateFrom: undefined,
-        dateTo: undefined,
-        compareFrom: undefined,
-        compareTo: undefined,
-      });
+  // Presets are shared with every page (see utils/datePresets.ts) so ranges line up everywhere.
+  const handlePresetClick = (id: DatePresetId | "clear") => {
+    if (id === "clear") {
+      onUpdate({ dateFrom: undefined, dateTo: undefined, compareFrom: undefined, compareTo: undefined });
       return;
     }
-
-    // Handle numeric day presets
-    const days = value;
-    const today = endOfDay(new Date());
-    let from: Date;
-    let to: Date = today;
-
-    if (days === 0) {
-      from = startOfDay(new Date());
-      to = endOfDay(new Date());
-    } else if (days === 1) {
-      from = startOfDay(subDays(today, 1));
-      to = endOfDay(subDays(today, 1));
-    } else {
-      from = startOfDay(subDays(today, days - 1));
-      to = endOfDay(today);
-    }
-
-    onUpdate({
-      dateFrom: from,
-      dateTo: to,
-      compareFrom: undefined,
-      compareTo: undefined,
-    });
+    const { start, end } = presetDateRange(id, new Date());
+    onUpdate({ dateFrom: start, dateTo: end, compareFrom: undefined, compareTo: undefined });
   };
+
+  const activePreset = matchDatePreset(dateFrom ?? null, dateTo ?? null, new Date());
 
   const handleCalendarSelect = (range: DateRange | undefined) => {
     const newDateFrom = range?.from ? range.from : undefined;
@@ -178,18 +142,7 @@ export function DateRangePicker({
     });
   };
 
-  const formatDateRange = () => {
-    if (dateFrom && dateTo) {
-      if (dateFrom.getTime() === dateTo.getTime()) {
-        return format(dateFrom, "PPP");
-      }
-      return `${format(dateFrom, "LLL dd, y")} - ${format(dateTo, "LLL dd, y")}`;
-    }
-    if (dateFrom) {
-      return format(dateFrom, "PPP");
-    }
-    return "Pick a date range";
-  };
+  const formatDateRange = () => describeDateRange(dateFrom ?? null, dateTo ?? null, new Date());
 
   return (
     <Popover>
@@ -274,12 +227,20 @@ export function DateRangePicker({
             <div className="lg:border-l lg:pl-4 space-y-2 lg:min-w-[200px]">
               <Label>Presets</Label>
               <div className="grid grid-cols-2 lg:grid-cols-1 gap-2">
-                {PRESET_RANGES.map((preset) => (
+                <Button
+                  variant={!dateFrom && !dateTo ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => handlePresetClick("clear")}
+                  className="text-xs w-full"
+                >
+                  All time
+                </Button>
+                {DATE_PRESETS.map((preset) => (
                   <Button
-                    key={preset.value}
-                    variant="outline"
+                    key={preset.id}
+                    variant={activePreset === preset.id ? "default" : "outline"}
                     size="sm"
-                    onClick={() => handlePresetClick(preset.value)}
+                    onClick={() => handlePresetClick(preset.id)}
                     className="text-xs w-full"
                   >
                     {preset.label}

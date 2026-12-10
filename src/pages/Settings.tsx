@@ -356,7 +356,8 @@ export default function Settings() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-            <AlertDialogDescription>
+            <AlertDialogDescription asChild>
+              <div>
               This action will <strong className="text-destructive">permanently overwrite all your current data</strong> with the contents of the JSON file. This includes:
               <ul className="list-disc list-inside mt-2 space-y-1">
                 <li>All transactions</li>
@@ -367,6 +368,7 @@ export default function Settings() {
               </ul>
               <p className="mt-2 font-semibold">This action cannot be undone.</p>
               <p className="mt-2">Make sure you have exported your current data before proceeding.</p>
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -401,7 +403,8 @@ export default function Settings() {
                 <AlertDialogContent>
                   <AlertDialogHeader>
                     <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-                    <AlertDialogDescription>
+                    <AlertDialogDescription asChild>
+                      <div>
                       This action cannot be undone. This will permanently delete all your data including:
                       <ul className="list-disc list-inside mt-2 space-y-1">
                         <li>All transactions</li>
@@ -411,6 +414,7 @@ export default function Settings() {
                         <li>All settings</li>
                       </ul>
                       Make sure you have exported your data before proceeding.
+                      </div>
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>

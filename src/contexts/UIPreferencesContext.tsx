@@ -15,25 +15,12 @@ interface SerializedFilters {
   categoryIds: string[];
 }
 
-/**
- * Budget-page review range (whole months) that the user explicitly chose.
- * null = no choice: the Budget page follows the shared date filter (or This month).
- */
-export interface BudgetRangePref {
-  preset: string;
-  customStart: string;
-  customEnd: string;
-}
-
 interface StoredPreferences {
   isCompressed: boolean;
   filters: SerializedFilters;
   categoriesActiveTab: string;
-  /**
-   * Stored under a new key: the old `budgetRange` was auto-saved on first visit
-   * (not a real choice) and froze the range, so it is deliberately ignored.
-   */
-  budgetRangeChoice: BudgetRangePref | null;
+  // Older versions also stored a Budget-page range (`budgetRange`, `budgetRangeChoice`).
+  // The Budget page now uses the shared date filter, so those keys are ignored.
 }
 
 export function serializeFilters(filters: TransactionFilters): SerializedFilters {
@@ -75,13 +62,6 @@ interface LoadedPreferences {
   isCompressed: boolean;
   filters: TransactionFilters;
   categoriesActiveTab: string;
-  budgetRange: BudgetRangePref | null;
-}
-
-function isBudgetRangePref(value: unknown): value is BudgetRangePref {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Record<string, unknown>;
-  return typeof v.preset === 'string' && typeof v.customStart === 'string' && typeof v.customEnd === 'string';
 }
 
 export function loadPreferences(): LoadedPreferences {
@@ -89,7 +69,6 @@ export function loadPreferences(): LoadedPreferences {
     isCompressed: false,
     filters: DEFAULT_FILTERS,
     categoriesActiveTab: 'categories',
-    budgetRange: null,
   };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -99,7 +78,6 @@ export function loadPreferences(): LoadedPreferences {
       isCompressed: stored.isCompressed ?? false,
       filters: deserializeFilters(stored.filters),
       categoriesActiveTab: stored.categoriesActiveTab ?? 'categories',
-      budgetRange: isBudgetRangePref(stored.budgetRangeChoice) ? stored.budgetRangeChoice : null,
     };
   } catch {
     return defaults;
@@ -110,14 +88,12 @@ function savePreferences(
   isCompressed: boolean,
   filters: TransactionFilters,
   categoriesActiveTab: string,
-  budgetRange: BudgetRangePref | null,
 ) {
   try {
     const data: StoredPreferences = {
       isCompressed,
       filters: serializeFilters(filters),
       categoriesActiveTab,
-      budgetRangeChoice: budgetRange,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
@@ -132,8 +108,6 @@ interface UIPreferencesContextType {
   setFilters: (filters: TransactionFilters) => void;
   categoriesActiveTab: string;
   setCategoriesActiveTab: (value: string) => void;
-  budgetRange: BudgetRangePref | null;
-  setBudgetRange: (value: BudgetRangePref | null) => void;
 }
 
 const UIPreferencesContext = createContext<UIPreferencesContextType | null>(null);
@@ -144,7 +118,6 @@ export function UIPreferencesProvider({ children }: { children: ReactNode }) {
   const [isCompressed, setIsCompressedRaw] = useState(initial.isCompressed);
   const [storedFilters, setFiltersRaw] = useState(initial.filters);
   const [categoriesActiveTab, setCategoriesActiveTabRaw] = useState(initial.categoriesActiveTab);
-  const [budgetRange, setBudgetRangeRaw] = useState(initial.budgetRange);
 
   // Hide ids of deleted accounts/categories so a stale filter can't silently
   // empty every page. (Not pruned while loading, when the lists are still empty.)
@@ -155,8 +128,8 @@ export function UIPreferencesProvider({ children }: { children: ReactNode }) {
 
   // Persist on change
   useEffect(() => {
-    savePreferences(isCompressed, filters, categoriesActiveTab, budgetRange);
-  }, [isCompressed, filters, categoriesActiveTab, budgetRange]);
+    savePreferences(isCompressed, filters, categoriesActiveTab);
+  }, [isCompressed, filters, categoriesActiveTab]);
 
   // React state setters are already stable, so they're exposed directly.
   const value = useMemo<UIPreferencesContextType>(
@@ -167,10 +140,8 @@ export function UIPreferencesProvider({ children }: { children: ReactNode }) {
       setFilters: setFiltersRaw,
       categoriesActiveTab,
       setCategoriesActiveTab: setCategoriesActiveTabRaw,
-      budgetRange,
-      setBudgetRange: setBudgetRangeRaw,
     }),
-    [isCompressed, filters, categoriesActiveTab, budgetRange],
+    [isCompressed, filters, categoriesActiveTab],
   );
 
   return (

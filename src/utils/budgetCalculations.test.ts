@@ -7,7 +7,8 @@ import {
   buildSpendIndex,
   netSpentInMonth,
   percentUsed,
-  budgetStatusLevel,
+  completedPeriodStatus,
+  inProgressStatus,
   calculateRangeBudgetStatus,
   calculateAllRangeBudgetStatuses,
   calculateOverallAdherence,
@@ -131,20 +132,32 @@ describe('buildSpendIndex + netSpentInMonth', () => {
   });
 });
 
-describe('percentUsed + budgetStatusLevel', () => {
+describe('percentUsed + status levels', () => {
   it('percentUsed handles a zero/absent budget', () => {
     expect(percentUsed(50, 0)).toBe(100);
     expect(percentUsed(0, 0)).toBe(0);
     expect(percentUsed(50, 200)).toBe(25);
   });
 
-  it('budgetStatusLevel thresholds are 75 / 90 / 100', () => {
-    expect(budgetStatusLevel(74.9)).toBe('under');
-    expect(budgetStatusLevel(75)).toBe('warning');
-    expect(budgetStatusLevel(89.9)).toBe('warning');
-    expect(budgetStatusLevel(90)).toBe('danger');
-    expect(budgetStatusLevel(100)).toBe('danger');
-    expect(budgetStatusLevel(100.01)).toBe('over');
+  it('a finished period is only flagged when over budget (95–100% is fine for fixed costs)', () => {
+    expect(completedPeriodStatus(0)).toBe('under');
+    expect(completedPeriodStatus(96)).toBe('under');
+    expect(completedPeriodStatus(100)).toBe('under');
+    expect(completedPeriodStatus(100.01)).toBe('over');
+  });
+
+  it.each([
+    // spent, budget, elapsed, expected
+    [60, 100, 0.9, 'under'], // 60% used with 90% of the month gone
+    [60, 100, 0.2, 'warning'], // 60% used with 20% gone → ahead of pace
+    [21, 100, 0.2, 'under'], // within the 10% pace tolerance
+    [23, 100, 0.2, 'warning'],
+    [101, 100, 0.99, 'over'],
+    [100, 100, 1, 'under'],
+    [5, 0, 0.5, 'over'], // spending against a zero budget
+    [0, 0, 0.5, 'under'],
+  ] as const)('in-progress month: spent %d of %d with %d elapsed → %s', (spent, budget, elapsed, expected) => {
+    expect(inProgressStatus(spent, budget, elapsed)).toBe(expected);
   });
 });
 
@@ -361,5 +374,25 @@ describe('suggestMonthlyBudget', () => {
     expect(suggestMonthlyBudget(index, 'salary', months)).toBe(0);
     expect(suggestMonthlyBudget(index, 'missing', months)).toBe(0);
     expect(suggestMonthlyBudget(index, 'salary', [])).toBe(0);
+  });
+});
+
+describe('calculateRangeBudgetStatus — status semantics', () => {
+  it('judges the in-progress month by pace, past months by budget', () => {
+    const index = buildSpendIndex([
+      tx({ amount: -95, date: '2026-02-05', categoryId: 'c' }), // Feb: 95% — fine for a finished month
+      tx({ amount: -60, date: '2026-03-02', categoryId: 'c' }), // Mar (current): 60% used
+    ]);
+    const months = enumerateMonths({ year: 2026, month: 1 }, { year: 2026, month: 2 });
+    const early = calculateRangeBudgetStatus('c', 100, months, index, '2026-03', 0.2);
+    expect(early.months.map(m => m.status)).toEqual(['under', 'warning']);
+    const late = calculateRangeBudgetStatus('c', 100, months, index, '2026-03', 0.9);
+    expect(late.months.map(m => m.status)).toEqual(['under', 'under']);
+  });
+
+  it('uses the pace status as the "average" when only the current month is in range', () => {
+    const index = buildSpendIndex([tx({ amount: -60, date: '2026-03-02', categoryId: 'c' })]);
+    const months = [{ year: 2026, month: 2 }];
+    expect(calculateRangeBudgetStatus('c', 100, months, index, '2026-03', 0.2).averageStatus).toBe('warning');
   });
 });

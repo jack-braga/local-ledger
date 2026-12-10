@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { X, ChevronDown, ChevronUp } from 'lucide-react';
 import { DateRangePicker } from '@/components/DateRangePicker';
+import { describeDateRange } from '@/utils/datePresets';
 import { Badge } from '@/components/ui/badge';
 import {
   TransactionFilters,
@@ -17,11 +18,25 @@ import {
 interface TransactionFiltersProps {
   filters: TransactionFilters;
   onFiltersChange: (filters: TransactionFilters) => void;
+  /**
+   * Which sections to show. Pages that can't use a filter hide it (e.g. Budget
+   * is per-category and expense-only, so type/category filters don't apply).
+   */
+  sections?: { types?: boolean; categories?: boolean };
+  /** Extra note shown inside the card (e.g. how a page interprets the filters). */
+  note?: React.ReactNode;
 }
 
-export function TransactionFiltersComponent({ filters, onFiltersChange }: TransactionFiltersProps) {
+/**
+ * The shared, cross-page filter card. The same filter state drives Dashboard,
+ * Transactions and Budget (via UIPreferencesContext), so changing it on one
+ * page changes it everywhere.
+ */
+export function TransactionFiltersComponent({ filters, onFiltersChange, sections, note }: TransactionFiltersProps) {
   const { state } = useFinance();
   const [isOpen, setIsOpen] = useState(false);
+  const showTypes = sections?.types ?? true;
+  const showCategories = sections?.categories ?? true;
 
   const updateFilters = (updates: Partial<TransactionFilters>) => {
     onFiltersChange({ ...filters, ...updates });
@@ -80,19 +95,40 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
   const activeFilterCount = countActiveFilters(filters);
   const hasActiveFilters = activeFilterCount > 0;
 
+  // One-line summary so you can see what's applied without expanding the card.
+  const summary = [
+    describeDateRange(filters.dateRange.startDate, filters.dateRange.endDate, new Date()),
+    filters.accountIds.length > 0
+      ? filters.accountIds.length === 1
+        ? state.accounts.find(a => a.id === filters.accountIds[0])?.name ?? '1 account'
+        : `${filters.accountIds.length} accounts`
+      : 'All accounts',
+    showTypes && filters.transactionTypes.length > 0 && !filters.transactionTypes.includes('all')
+      ? filters.transactionTypes.map(t => (t === 'INCOME' ? 'Income' : 'Expenses')).join(' + ')
+      : null,
+    showCategories && filters.categoryIds.length > 0
+      ? `${filters.categoryIds.length} categor${filters.categoryIds.length === 1 ? 'y' : 'ies'}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <Card>
       <Collapsible open={isOpen} onOpenChange={setIsOpen}>
         <CardHeader className="p-4 md:p-6">
           <CollapsibleTrigger asChild>
             <div className="flex items-center justify-between cursor-pointer hover:bg-accent/50 -m-4 md:-m-6 p-4 md:p-6 rounded-t-lg transition-colors">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
                 <CardTitle className="text-base md:text-lg">Filters</CardTitle>
                 {hasActiveFilters && !isOpen && (
-                  <Badge variant="secondary" className="ml-2">
+                  <Badge variant="secondary">
                     {activeFilterCount}
                   </Badge>
                 )}
+                <span className="text-sm text-muted-foreground truncate" data-testid="filter-summary">
+                  {summary}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 {isOpen ? (
@@ -106,6 +142,7 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
         </CardHeader>
         <CollapsibleContent>
           <CardContent className="space-y-4 p-4 md:p-6 pt-0 md:pt-0">
+        {note && <p className="text-xs text-muted-foreground">{note}</p>}
         {/* Date Range Filter */}
         <div className="space-y-2">
           <Label>Date Range</Label>
@@ -132,6 +169,7 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
         </div>
 
         {/* Transaction Types Filter */}
+        {showTypes && (
         <div className="space-y-2">
           <Label>Transaction Types</Label>
           <div className="flex flex-wrap gap-2">
@@ -158,6 +196,8 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
             </Button>
           </div>
         </div>
+
+        )}
 
         {/* Accounts Filter */}
         <div className="space-y-2">
@@ -186,6 +226,7 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
         </div>
 
         {/* Categories Filter */}
+        {showCategories && (
         <div className="space-y-2">
           <Label>Categories</Label>
           <div className="space-y-2">
@@ -233,6 +274,7 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
               </div>
           </div>
         </div>
+        )}
           </CardContent>
         </CollapsibleContent>
       </Collapsible>

@@ -30,12 +30,11 @@ import { Transaction, CategoryBudget, BudgetStatusLevel, RecurringExpense } from
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Percent-of-budget thresholds that drive the status colour. */
-export const BUDGET_THRESHOLDS = {
-  warning: 75,
-  danger: 90,
-  over: 100,
-} as const;
+/**
+ * How far ahead of an even pace the in-progress month may run before it is
+ * flagged "ahead of pace" (1.1 = 10% more than the elapsed share of the budget).
+ */
+export const PACE_TOLERANCE = 1.1;
 
 /** Mean days per month (Gregorian): 365.2425 / 12. Used to annualise cadences. */
 export const AVG_DAYS_PER_MONTH = 365.2425 / 12;
@@ -151,10 +150,24 @@ export function percentUsed(spent: number, budget: number): number {
   return spent > 0 ? 100 : 0;
 }
 
-export function budgetStatusLevel(percent: number): BudgetStatusLevel {
-  if (percent > BUDGET_THRESHOLDS.over) return 'over';
-  if (percent >= BUDGET_THRESHOLDS.danger) return 'danger';
-  if (percent >= BUDGET_THRESHOLDS.warning) return 'warning';
+/**
+ * Status for a finished period — a past month, or an average of past months.
+ * Being anywhere within budget is a success; only going over is flagged.
+ * (Fixed costs routinely sit at 95–100% of their budget; that's not a warning.)
+ */
+export function completedPeriodStatus(percent: number): BudgetStatusLevel {
+  return percent > 100 ? 'over' : 'under';
+}
+
+/**
+ * Status for the in-progress month, judged against an even pace: 60% spent on
+ * the 28th is fine, 60% spent on the 5th is worth a look.
+ * `elapsedFraction` is the share of the month gone (see `monthElapsedFraction`).
+ */
+export function inProgressStatus(spent: number, budget: number, elapsedFraction: number): BudgetStatusLevel {
+  if (budget <= 0) return spent > 0 ? 'over' : 'under';
+  if (spent > budget) return 'over';
+  if (spent > budget * Math.min(1, elapsedFraction) * PACE_TOLERANCE) return 'warning';
   return 'under';
 }
 
@@ -198,7 +211,8 @@ export interface RangeBudgetStatus {
 /**
  * Budget status for one category across a set of whole months.
  * `currentMonthKey` flags the in-progress month so it can be excluded from the
- * average (a half-finished month would otherwise drag it down).
+ * average (a half-finished month would otherwise drag it down);
+ * `currentMonthElapsed` (0–1, see `monthElapsedFraction`) judges that month's pace.
  */
 export function calculateRangeBudgetStatus(
   categoryId: string,
@@ -206,11 +220,14 @@ export function calculateRangeBudgetStatus(
   months: MonthRef[],
   index: SpendIndex,
   currentMonthKey: string,
+  currentMonthElapsed = 1,
 ): RangeBudgetStatus {
   const monthSpends: MonthSpend[] = months.map(({ year, month }) => {
     const monthKey = toMonthKey(year, month);
     const spent = netSpentInMonth(index, categoryId, monthKey);
     const pct = percentUsed(spent, monthlyBudget);
+    const isPartial = monthKey === currentMonthKey;
+    const isFuture = monthKey > currentMonthKey;
     return {
       monthKey,
       year,
@@ -218,9 +235,13 @@ export function calculateRangeBudgetStatus(
       spent,
       budgeted: monthlyBudget,
       percentUsed: pct,
-      status: budgetStatusLevel(pct),
-      isPartial: monthKey === currentMonthKey,
-      isFuture: monthKey > currentMonthKey,
+      status: isPartial
+        ? inProgressStatus(spent, monthlyBudget, currentMonthElapsed)
+        : isFuture
+          ? 'under'
+          : completedPeriodStatus(pct),
+      isPartial,
+      isFuture,
     };
   });
 
@@ -239,19 +260,23 @@ export function calculateRangeBudgetStatus(
   const avgDenominator = avgBasis.length || 1;
   const averageMonthlySpent = avgBasis.reduce((sum, m) => sum + m.spent, 0) / avgDenominator;
   const avgPct = percentUsed(averageMonthlySpent, monthlyBudget);
+  const currentMonth = monthSpends.find(m => m.isPartial) ?? null;
+  // With no complete month to average, the "average" is the in-progress month: judge it by pace.
+  const averageStatus =
+    pastMonths.length === 0 && currentMonth ? currentMonth.status : completedPeriodStatus(avgPct);
 
   return {
     categoryId,
     monthlyBudget,
     monthCount,
-    currentMonth: monthSpends.find(m => m.isPartial) ?? null,
+    currentMonth,
     completeMonthCount,
     totalBudgeted,
     totalSpent,
     remaining: totalBudgeted - totalSpent,
     averageMonthlySpent,
     averagePercentUsed: avgPct,
-    averageStatus: budgetStatusLevel(avgPct),
+    averageStatus,
     months: monthSpends,
   };
 }
@@ -261,9 +286,10 @@ export function calculateAllRangeBudgetStatuses(
   months: MonthRef[],
   index: SpendIndex,
   currentMonthKey: string,
+  currentMonthElapsed = 1,
 ): RangeBudgetStatus[] {
   return budgets.map(b =>
-    calculateRangeBudgetStatus(b.categoryId, b.monthlyAmount, months, index, currentMonthKey),
+    calculateRangeBudgetStatus(b.categoryId, b.monthlyAmount, months, index, currentMonthKey, currentMonthElapsed),
   );
 }
 

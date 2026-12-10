@@ -1,4 +1,4 @@
-import { Check, TrendingUp, AlertTriangle, AlertCircle, type LucideIcon } from 'lucide-react';
+import { Check, TrendingUp, AlertCircle, type LucideIcon } from 'lucide-react';
 import { BudgetStatusLevel } from '@/types/finance';
 
 /**
@@ -10,9 +10,7 @@ export function budgetStatusMeta(level: BudgetStatusLevel): { label: string; Ico
     case 'under':
       return { label: 'On track', Icon: Check };
     case 'warning':
-      return { label: 'Watch', Icon: TrendingUp };
-    case 'danger':
-      return { label: 'Near limit', Icon: AlertTriangle };
+      return { label: 'Ahead of pace', Icon: TrendingUp };
     case 'over':
       return { label: 'Over', Icon: AlertCircle };
   }
@@ -29,7 +27,6 @@ export function budgetProgressColorClass(level: BudgetStatusLevel): string {
       return '[&>div]:bg-success';
     case 'warning':
       return '[&>div]:bg-warning';
-    case 'danger':
     case 'over':
       return '[&>div]:bg-destructive';
     default:
@@ -43,7 +40,6 @@ export function budgetTextColorClass(level: BudgetStatusLevel): string {
       return 'text-success';
     case 'warning':
       return 'text-warning';
-    case 'danger':
     case 'over':
       return 'text-destructive';
     default:

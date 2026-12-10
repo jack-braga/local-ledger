@@ -27,7 +27,8 @@ src/utils/                  Pure, unit-tested logic — put new logic HERE, not 
   categoryMatcher.ts        Rule matching (single implementation; use createMatcher for bulk)
   transactionFilters.ts     Shared filters, search, sort, UNCATEGORIZED_FILTER_ID
   budgetCalculations.ts     Budget engine (net spend, month ranges, averages, pace, suggestions, recurring detection)
-  budgetRange.ts            Budget page range presets/seeding
+  budgetRange.ts            Shared date filter → whole months for the Budget page
+  datePresets.ts            Calendar-aligned date presets shared by every page's filter
   insights.ts               Dashboard "this month" insights (pace vs usual, bills due, movers, merchants)
   similarTransactions.ts    "What was this?" — lookalike descriptions + category suggestion
   transactionForm.ts        Add/edit form state ↔ Transaction conversion and validation
@@ -54,7 +55,10 @@ src/test/                   setup.ts (polyfills, fake-indexeddb), factories.ts (
   unrecognisable input rather than saving it.
 - **Pure functions take `now`** as a parameter (no `new Date()` inside utils) so tests are deterministic.
 - **Budgets** are monthly and use NET spend per category (refunds offset), clamped at 0. Averages use complete
-  months only; the in-progress month is reported separately. See `docs/budgeting.md`.
+  months only; the in-progress month is reported separately and judged by pace. See `docs/budgeting.md`.
+- **One filter state for all pages**: Dashboard, Transactions and Budget read/write the same filters
+  (`UIPreferencesContext`). Don't add page-private date/account pickers — add sections or quick buttons that
+  set the shared filter.
 
 ## Testing conventions
 
