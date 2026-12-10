@@ -111,7 +111,8 @@ export default {
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
-        wiggle: "wiggle 0.5s ease-in-out infinite",
+        // Finite: draws the eye on empty states without animating forever.
+        wiggle: "wiggle 0.5s ease-in-out 1s 4",
       },
     },
   },

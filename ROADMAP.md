@@ -51,7 +51,6 @@ typically spend?") this app is built around.
   [docs/budgeting.md](docs/budgeting.md).
 - **Detect quarterly / annual recurring expenses** (current detection only spans weekly →
   monthly), to surface exactly the lumpy non-monthly bills budgeting struggles with.
-- **Code-split the bundle** — the production chunk is > 500 kB; lazy-load routes/charts.
 - **Normalise transaction dates to civil `yyyy-MM-dd` at import.** Dates are currently
   stored as UTC instants (`toISOString()`), so month bucketing follows the runtime
   timezone; a boundary-day transaction viewed in a very different timezone can fall in an
@@ -77,7 +76,26 @@ Completed in the UX polish stage:
   replace the 2-slice donut with an Income/Expenses/Net summary; income/expense toggle on
   Totals by Category; net line on Cash Flow; tidy the cumulative-cash-flow chart (dots/legend).
 
-Still open:
+- ✅ Inline budget add/edit on the Budget page, with suggested amounts from recent spending.
+- ✅ Budget page defaults to *This month* with pace, daily allowance and projected month end;
+  multi-month tiles are per-month figures that match the rows; future months no longer inflate
+  "Remaining"; uncategorised spend that budgets can't see is called out.
+- ✅ Route-level code splitting (entry chunk 1.1 MB → 360 kB).
 
-- **Inline budget add/edit on the Budget page** (today budgets are only set via the
-  Categories dialog) — deliberately deferred.
+## 5. Ideas from the Dec 2026 review
+
+Not built yet — see the review notes for rationale.
+
+- **Account balances** (an opening balance per account, or the bank's running-balance column,
+  which imports already read) → unlocks real net worth, "months of expenses covered", and
+  a true cash runway.
+- **"Create rule from this transaction"** in the row menu and the similar-transactions dialog,
+  pre-filled with the merchant key.
+- **Transfer detection**: pair equal-and-opposite transactions across accounts within a few days
+  and exclude them from spending (fixes the net-spend caveat in docs/budgeting.md).
+- **Split transactions** (one Costco shop → groceries + household).
+- **Monthly review flow**: a guided "close the month" checklist — categorise the rest, check
+  budgets, note anything unusual.
+- **Encrypted backup** to a file or cloud folder on a schedule (data lives only in one browser today).
+- **Tags** in addition to categories (e.g. `#holiday-2026` across categories).
+- **E2E tests in a real browser** (Playwright) for the PWA/offline path, which jsdom can't cover.

@@ -1,6 +1,6 @@
 import { ReactNode, useState } from 'react';
 import { NavLink } from '@/components/NavLink';
-import { LayoutDashboard, ListFilter, Settings, Tags, Wallet, ChevronLeft, ChevronRight, Menu, X } from 'lucide-react';
+import { LayoutDashboard, ListFilter, Settings, Tags, Wallet, ChevronLeft, ChevronRight, Menu } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';

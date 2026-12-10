@@ -6,8 +6,10 @@ Budget page and Dashboard are predictable.
 
 ## Setting a budget
 
-Open **Categories & Rules**, edit a category, and enter a **Monthly Budget**. Clearing the
-amount removes the budget. Budgets are stored per category:
+Set budgets right on the **Budget** page: the pencil on a category edits or removes its budget,
+and **Unbudgeted Spending** has a *Set budget* button pre-filled with a suggestion — your average
+monthly spend in that category over the last 3 complete months, rounded up to the nearest $10.
+(You can also set it from the category dialog in **Categories & Rules**.) Budgets are stored per category:
 
 ```ts
 interface CategoryBudget {
@@ -35,6 +37,18 @@ dedicated transfer type, so keep transfers and card payments **uncategorised** o
 category you don't budget. (An explicit "exclude from budgets" flag is on the
 [roadmap](../ROADMAP.md).)
 
+## This month (the default view)
+
+The Budget page opens on **This month**, because "how am I doing right now?" is the question most
+visits ask. For each category you see spent vs budget, what's left, a **daily allowance**
+(left ÷ days remaining, counting today), and — when you're spending faster than an even pace —
+the **projected month-end** spend at the current rate. A marker on each bar shows where an even
+pace would be today. The projection is a straight line, so treat it as a guide: lumpy costs (rent on
+the 1st) make early-month projections pessimistic.
+
+Uncategorised expenses can't count against any budget, so the page shows how much uncategorised
+spend falls in the range, with a shortcut to categorise it.
+
 ## Reviewing a range: the "average month"
 
 Budgets are monthly, but spending is lumpy — a car budget of $100/month might see one
@@ -48,8 +62,12 @@ shows two things at once:
   $400 over 6 months ⇒ **$67/month**, comfortably **under** the $100 budget.
 
 The **in-progress current month is excluded from the average** (a half-finished month
-would otherwise drag it down), but it still appears in the per-month breakdown, flagged as
-in progress.
+would otherwise drag it down). It's shown separately instead — as a "This month so far" tile and a
+line under each category — so a bad current month is never hidden by a good average. Future months
+in a custom range count as neither spent nor budgeted.
+
+The headline tiles in a multi-month view are all **per-month** figures (monthly budget, average
+month spent, this month so far, categories over on average) so they line up with the rows.
 
 ### Ranges snap to whole months
 
@@ -63,7 +81,10 @@ covers** — this is a one-way display transform and never changes the shared fi
 The Budget page respects two of the cross-page filters:
 
 - **Accounts** — budgets are computed only from the selected accounts.
-- **Date range** — seeds the initial review range (snapped to months, as above).
+- **Date range** — until you pick a range on the Budget page itself, the page follows the shared
+  date filter (snapped to whole months); with no date filter it shows This month. Once you choose
+  a range here it's remembered; **Reset** goes back to following the filter. (Older versions saved
+  the range automatically on first visit, which froze it — that saved value is now ignored.)
 
 Transaction-type and category filters are intentionally ignored here — budgeting is
 inherently per-category and expense-side.
@@ -92,4 +113,6 @@ counts as ≈ $43/month), so non-monthly items are no longer undercounted.
   averaging, recurring detection). Unit-tested in `budgetCalculations.test.ts`.
 - `src/lib/budgetStatus.ts` — status → colour class helpers shared by the Budget page and
   Dashboard.
+- `src/utils/budgetRange.ts` — range presets and seeding from the shared date filter.
+- `src/components/BudgetAmountEditor.tsx` — the inline set/edit/remove popover.
 - `src/pages/Budget.tsx` — the Budget page UI.

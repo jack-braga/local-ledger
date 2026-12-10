@@ -22,6 +22,7 @@ interface DateRangePickerProps {
   compareFrom?: Date | string;
   compareTo?: Date | string;
   align?: "start" | "center" | "end";
+  /** @deprecated Unused — dates are always formatted dd/MM/yyyy. Kept for call-site compatibility. */
   locale?: string;
   showCompare?: boolean;
 }
@@ -45,7 +46,6 @@ export function DateRangePicker({
   compareFrom: compareFromProp,
   compareTo: compareToProp,
   align = "end",
-  locale = "en-US",
   showCompare = true,
 }: DateRangePickerProps) {
   // Convert props to Date objects if they're strings

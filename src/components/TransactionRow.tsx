@@ -1,36 +1,60 @@
-import { memo, useMemo } from 'react';
-import { format } from 'date-fns';
-import { CSSProperties } from 'react';
+import { memo, CSSProperties } from 'react';
 import { Transaction, Account, Category } from '@/types/finance';
 import { getTransactionType } from '@/utils/categoryMatcher';
+import { formatDisplayDate } from '@/lib/dates';
+import { formatCurrency } from '@/lib/format';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { CategorySelect } from '@/components/CategorySelect';
 import { toast } from '@/hooks/use-toast';
-import { Edit, Trash2, MoreVertical, Copy } from 'lucide-react';
+import { Edit, Trash2, MoreVertical, Copy, StickyNote, History, Sparkles } from 'lucide-react';
+
+const TYPE_BADGE_CLASS = {
+  INCOME: 'bg-success/10 text-success border-success/20',
+  EXPENSE: 'bg-destructive/10 text-destructive border-destructive/20',
+} as const;
 
 interface TransactionRowProps {
   transaction: Transaction;
   account: Account | undefined;
   category: Category | undefined;
+  categories: Category[];
   isSelected: boolean;
   isCompressed: boolean;
+  /** Must be referentially stable (a module constant) for memoisation to work. */
   style: CSSProperties;
   gridTemplateColumns: string;
   onSelect: (id: string) => void;
-  onCategoryChange: (transactionId: string, categoryId: string) => void;
+  onCategoryChange: (transactionId: string, categoryId: string | null) => void;
   onEdit: (transaction: Transaction) => void;
   onDelete: (transaction: Transaction) => void;
-  categories: Category[];
-  getTypeColor: (type: string) => string;
+  onShowSimilar: (transaction: Transaction) => void;
+  /** Category suggested from similar past transactions (only for uncategorised rows). */
+  suggestion?: Category;
 }
 
-export const TransactionRow = memo(({
+async function copyDescription(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast({ title: 'Copied', description: 'Description copied to clipboard' });
+  } catch {
+    toast({ title: 'Copy failed', description: 'Clipboard access was denied.', variant: 'destructive' });
+  }
+}
+
+/**
+ * One row of the virtualised transaction list. Memoised with React's default
+ * shallow comparison: transactions/accounts/categories are immutable (the reducer
+ * replaces changed objects), and the parent passes stable callbacks, so a row
+ * re-renders exactly when something it shows has changed.
+ */
+export const TransactionRow = memo(function TransactionRow({
   transaction,
   account,
   category,
+  categories,
   isSelected,
   isCompressed,
   style,
@@ -39,137 +63,112 @@ export const TransactionRow = memo(({
   onCategoryChange,
   onEdit,
   onDelete,
-  categories,
-  getTypeColor,
-}: TransactionRowProps) => {
-  // Pre-compute formatted values for performance
-  const formattedDate = useMemo(
-    () => format(new Date(transaction.date), 'dd/MM/yyyy'),
-    [transaction.date]
-  );
-
-  const transactionType = useMemo(
-    () => getTransactionType(transaction.amount),
-    [transaction.amount]
-  );
-
-  const formattedAmount = useMemo(
-    () => `${transaction.amount >= 0 ? '+' : ''}$${Math.abs(transaction.amount).toFixed(2)}`,
-    [transaction.amount]
-  );
-
-  const cellPadding = isCompressed ? 'p-2' : 'p-5';
-  const rowHeight = isCompressed ? 'h-[40px]' : '';
+  onShowSimilar,
+  suggestion,
+}: TransactionRowProps) {
+  const type = getTransactionType(transaction.amount);
+  const cellPadding = isCompressed ? 'py-2' : 'py-5';
 
   return (
     <div
-      className={`grid border-b transition-colors hover:bg-muted/50 text-sm ${rowHeight}`}
-      style={{
-        ...style,
-        gridTemplateColumns,
-      }}
+      className={`grid border-b transition-colors hover:bg-muted/50 text-sm ${isCompressed ? 'h-[40px]' : ''} ${isSelected ? 'bg-muted/40' : ''}`}
+      style={{ ...style, gridTemplateColumns }}
+      data-testid="transaction-row"
     >
-      {/* Checkbox Column */}
-      <div className={`${cellPadding} px-4 flex items-center [&:has([role=checkbox])]:pr-0`}>
+      <div className={`${cellPadding} px-4 flex items-center`}>
         <Checkbox
           checked={isSelected}
           onCheckedChange={() => onSelect(transaction.id)}
+          aria-label={`Select ${transaction.description}`}
         />
       </div>
 
-      {/* Date Column */}
-      <div className={`${cellPadding} px-4 font-mono text-sm align-middle`}>
-        {formattedDate}
-      </div>
+      <div className={`${cellPadding} px-4 font-mono text-sm flex items-center`}>{formatDisplayDate(transaction.date)}</div>
 
-      {/* Description Column */}
-      <div className={`${cellPadding} px-4 align-middle flex items-center gap-2`}>
+      <div className={`${cellPadding} px-4 flex items-center gap-2 min-w-0`}>
         <Button
           variant="ghost"
           size="icon"
           className="h-6 w-6 flex-shrink-0"
-          onClick={(e) => {
+          aria-label="Copy description"
+          onClick={e => {
             e.stopPropagation();
-            navigator.clipboard.writeText(transaction.description);
-            toast({
-              title: "Copied!",
-              description: "Description copied to clipboard",
-            });
+            void copyDescription(transaction.description);
           }}
         >
           <Copy className="h-3 w-3" />
         </Button>
-        <span className="truncate flex-1">{transaction.description}</span>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 flex-shrink-0"
+          aria-label="Show similar past transactions"
+          title="Similar past transactions"
+          onClick={() => onShowSimilar(transaction)}
+        >
+          <History className="h-3 w-3" />
+        </Button>
+        <span className="truncate flex-1" title={transaction.description}>
+          {transaction.description}
+        </span>
+        {transaction.notes && (
+          <span title={transaction.notes} className="flex-shrink-0 text-muted-foreground">
+            <StickyNote className="h-3.5 w-3.5" aria-label="Has notes" />
+          </span>
+        )}
       </div>
 
-      {/* Account Column */}
-      <div className={`${cellPadding} px-4 align-middle`}>
+      <div className={`${cellPadding} px-4 flex items-center min-w-0`}>
         {account && (
-          <div className="flex items-center gap-2">
-            <div
-              className="h-3 w-3 rounded-full"
-              style={{ backgroundColor: account.color }}
-            />
-            <span className="text-sm">{account.name}</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="h-3 w-3 rounded-full flex-shrink-0" style={{ backgroundColor: account.color }} />
+            <span className="text-sm truncate">{account.name}</span>
           </div>
         )}
       </div>
 
-      {/* Type Column */}
-      <div className={`${cellPadding} px-4 align-middle`}>
-        <Badge variant="outline" className={getTypeColor(transactionType)}>
-          {transactionType}
+      <div className={`${cellPadding} px-4 flex items-center`}>
+        <Badge variant="outline" className={TYPE_BADGE_CLASS[type]}>
+          {type}
         </Badge>
       </div>
 
-      {/* Category Column */}
-      <div className={`${isCompressed ? 'p-1' : 'p-4'} px-4 align-middle`}>
-        <Select
-          value={transaction.categoryId || 'uncategorized'}
-          onValueChange={(value) => onCategoryChange(transaction.id, value)}
-        >
-          <SelectTrigger className="min-w-[150px] w-full h-8">
-            <SelectValue>
-              {category ? (
-                <div className="flex items-center gap-2">
-                  <div
-                    className="h-3 w-3 rounded-full"
-                    style={{ backgroundColor: category.color || '#64748b' }}
-                  />
-                  <span>{category.name}</span>
-                </div>
-              ) : '-'}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="uncategorized">-</SelectItem>
-            {categories.map(cat => (
-              <SelectItem key={cat.id} value={cat.id}>
-                <div className="flex items-center gap-2">
-                  <div
-                    className="h-3 w-3 rounded-full"
-                    style={{ backgroundColor: cat.color || '#64748b' }}
-                  />
-                  <span>{cat.name}</span>
-                </div>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <div className={`${isCompressed ? 'py-1' : 'py-4'} px-4 flex items-center gap-1 min-w-0`}>
+        {suggestion && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 px-2 min-w-0 max-w-[60%] border-dashed text-xs text-primary"
+            title={`Similar transactions were categorised as ${suggestion.name} — click to apply`}
+            aria-label={`Apply suggested category ${suggestion.name}`}
+            onClick={() => onCategoryChange(transaction.id, suggestion.id)}
+          >
+            <Sparkles className="h-3 w-3 mr-1 flex-shrink-0" />
+            <span className="truncate">{suggestion.name}</span>
+          </Button>
+        )}
+        <CategorySelect
+          value={category ? category.id : null}
+          onChange={categoryId => onCategoryChange(transaction.id, categoryId)}
+          categories={categories}
+          noneLabel="-"
+          triggerClassName={suggestion ? 'min-w-0 flex-1 h-8' : 'min-w-[150px] w-full h-8'}
+          aria-label="Category"
+        />
       </div>
 
-      {/* Amount Column */}
-      <div className={`${cellPadding} px-4 text-right font-mono font-semibold align-middle ${
-        transaction.amount >= 0 ? 'text-success' : 'text-destructive'
-      }`}>
-        {formattedAmount}
+      <div
+        className={`${cellPadding} px-4 flex items-center justify-end font-mono font-semibold ${
+          transaction.amount >= 0 ? 'text-success' : 'text-destructive'
+        }`}
+      >
+        {formatCurrency(transaction.amount, { signed: true })}
       </div>
 
-      {/* Actions Column */}
-      <div className={`${isCompressed ? 'p-1' : 'p-4'} px-4 align-middle [&:has([role=checkbox])]:pr-0`}>
+      <div className={`${isCompressed ? 'py-1' : 'py-4'} px-4 flex items-center`}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8">
+            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Transaction actions">
               <MoreVertical className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -178,10 +177,7 @@ export const TransactionRow = memo(({
               <Edit className="h-4 w-4 mr-2" />
               Edit
             </DropdownMenuItem>
-            <DropdownMenuItem 
-              onClick={() => onDelete(transaction)}
-              className="text-destructive"
-            >
+            <DropdownMenuItem onClick={() => onDelete(transaction)} className="text-destructive">
               <Trash2 className="h-4 w-4 mr-2" />
               Delete
             </DropdownMenuItem>
@@ -190,22 +186,4 @@ export const TransactionRow = memo(({
       </div>
     </div>
   );
-}, (prevProps, nextProps) => {
-  // Custom comparison function for memoization
-  return (
-    prevProps.transaction.id === nextProps.transaction.id &&
-    prevProps.transaction.categoryId === nextProps.transaction.categoryId &&
-    prevProps.transaction.description === nextProps.transaction.description &&
-    prevProps.transaction.amount === nextProps.transaction.amount &&
-    prevProps.transaction.date === nextProps.transaction.date &&
-    prevProps.isSelected === nextProps.isSelected &&
-    prevProps.isCompressed === nextProps.isCompressed &&
-    prevProps.account?.id === nextProps.account?.id &&
-    prevProps.category?.id === nextProps.category?.id &&
-    prevProps.style.top === nextProps.style.top &&
-    prevProps.style.height === nextProps.style.height
-  );
 });
-
-TransactionRow.displayName = 'TransactionRow';
-

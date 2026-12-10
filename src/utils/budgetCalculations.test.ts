@@ -15,6 +15,10 @@ import {
   totalMonthlyRecurring,
   detectRecurringExpenses,
   AVG_DAYS_PER_MONTH,
+  monthElapsedFraction,
+  daysLeftInMonth,
+  monthPace,
+  suggestMonthlyBudget,
 } from './budgetCalculations';
 
 // --- helpers ---------------------------------------------------------------
@@ -189,7 +193,7 @@ describe('calculateRangeBudgetStatus', () => {
 
   it('excludes FUTURE months (and the current month) from the average', () => {
     // Jan..Jul each -100; Jul is the in-progress month; Aug..Dec are future/empty.
-    const txns = [];
+    const txns: Transaction[] = [];
     for (let m = 0; m <= 6; m++) {
       txns.push(tx({ amount: -100, date: `2026-0${m + 1}-05`, categoryId: 'c' }));
     }
@@ -280,5 +284,82 @@ describe('recurring expenses', () => {
       tx({ amount: -5, date: '2026-03-03', description: 'VAR' }),
     ];
     expect(detectRecurringExpenses(txns)).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Range totals with current/future months
+// ---------------------------------------------------------------------------
+
+describe('calculateRangeBudgetStatus — current and future months', () => {
+  it('does not budget for future months (they have no spending yet)', () => {
+    const index = buildSpendIndex([tx({ amount: -50, date: '2026-03-10', categoryId: 'c' })]);
+    const months = enumerateMonths({ year: 2026, month: 0 }, { year: 2026, month: 11 });
+    const status = calculateRangeBudgetStatus('c', 100, months, index, '2026-03');
+    // Jan..Mar are non-future (Mar is in progress); Apr..Dec are future.
+    expect(status.totalBudgeted).toBe(300);
+    expect(status.remaining).toBe(250);
+  });
+
+  it('exposes the in-progress month as currentMonth, or null when out of range', () => {
+    const index = buildSpendIndex([tx({ amount: -80, date: '2026-03-10', categoryId: 'c' })]);
+    const months = enumerateMonths({ year: 2026, month: 0 }, { year: 2026, month: 2 });
+    expect(calculateRangeBudgetStatus('c', 100, months, index, '2026-03').currentMonth).toMatchObject({
+      monthKey: '2026-03',
+      spent: 80,
+      isPartial: true,
+    });
+    expect(calculateRangeBudgetStatus('c', 100, months, index, '2026-12').currentMonth).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pace & suggestions
+// ---------------------------------------------------------------------------
+
+describe('month pace helpers', () => {
+  it.each([
+    [new Date(2026, 3, 1), 1 / 30, 30], // 1 Apr: today counts as elapsed and as a day left
+    [new Date(2026, 3, 15), 15 / 30, 16],
+    [new Date(2026, 3, 30), 1, 1],
+    [new Date(2028, 1, 29), 1, 1], // leap day
+  ])('%s → elapsed %d, %d days left', (now, fraction, daysLeft) => {
+    expect(monthElapsedFraction(now)).toBeCloseTo(fraction);
+    expect(daysLeftInMonth(now)).toBe(daysLeft);
+  });
+
+  it('projects month-end spend and a daily allowance', () => {
+    const pace = monthPace(300, 600, new Date(2026, 3, 15)); // half-way through April
+    expect(pace.projected).toBeCloseTo(600);
+    expect(pace.expectedByNow).toBeCloseTo(300);
+    expect(pace.dailyAllowance).toBeCloseTo(300 / 16);
+    expect(pace.aheadOfPace).toBe(false);
+  });
+
+  it('flags spending ahead of pace and never gives a negative allowance', () => {
+    const pace = monthPace(700, 600, new Date(2026, 3, 10));
+    expect(pace.aheadOfPace).toBe(true);
+    expect(pace.dailyAllowance).toBe(0);
+  });
+});
+
+describe('suggestMonthlyBudget', () => {
+  const months = enumerateMonths({ year: 2026, month: 0 }, { year: 2026, month: 2 });
+
+  it('rounds the average monthly net spend up to the step', () => {
+    const index = buildSpendIndex([
+      tx({ amount: -100, date: '2026-01-05', categoryId: 'c' }),
+      tx({ amount: -151, date: '2026-02-05', categoryId: 'c' }),
+      tx({ amount: -50, date: '2026-03-05', categoryId: 'c' }),
+    ]);
+    expect(suggestMonthlyBudget(index, 'c', months)).toBe(110); // avg 100.33 → 110
+    expect(suggestMonthlyBudget(index, 'c', months, 50)).toBe(150);
+  });
+
+  it('returns 0 with no spend, net income, or no months', () => {
+    const index = buildSpendIndex([tx({ amount: 500, date: '2026-01-05', categoryId: 'salary' })]);
+    expect(suggestMonthlyBudget(index, 'salary', months)).toBe(0);
+    expect(suggestMonthlyBudget(index, 'missing', months)).toBe(0);
+    expect(suggestMonthlyBudget(index, 'salary', [])).toBe(0);
   });
 });

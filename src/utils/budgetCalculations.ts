@@ -180,8 +180,11 @@ export interface RangeBudgetStatus {
   categoryId: string;
   monthlyBudget: number;
   monthCount: number;
+  /** The in-progress current month, when it's inside the range. */
+  currentMonth: MonthSpend | null;
   /** Months excluding the in-progress current month — the basis for the average. */
   completeMonthCount: number;
+  /** Budget for the non-future months in range (future months haven't happened yet). */
   totalBudgeted: number;
   totalSpent: number;
   remaining: number;
@@ -228,7 +231,7 @@ export function calculateRangeBudgetStatus(
   const completeMonthCount = pastMonths.length;
 
   const totalSpent = monthSpends.reduce((sum, m) => sum + m.spent, 0);
-  const totalBudgeted = monthlyBudget * monthCount;
+  const totalBudgeted = monthlyBudget * monthSpends.filter(m => !m.isFuture).length;
 
   // Average over complete past months. If none (e.g. only the current month is
   // selected), fall back to the non-future months so we still show something.
@@ -241,6 +244,7 @@ export function calculateRangeBudgetStatus(
     categoryId,
     monthlyBudget,
     monthCount,
+    currentMonth: monthSpends.find(m => m.isPartial) ?? null,
     completeMonthCount,
     totalBudgeted,
     totalSpent,
@@ -280,6 +284,59 @@ export function calculateOverallAdherence(statuses: RangeBudgetStatus[]): Overal
   const adherencePercent = totalBudgeted > 0 ? (totalRemaining / totalBudgeted) * 100 : 0;
   const overCount = statuses.filter(s => s.averageStatus === 'over').length;
   return { totalBudgeted, totalSpent, totalRemaining, adherencePercent, overCount };
+}
+
+// ---------------------------------------------------------------------------
+// Current-month pace & suggestions
+// ---------------------------------------------------------------------------
+
+/** Fraction of `now`'s calendar month that has elapsed, counting today as elapsed (0 < f ≤ 1). */
+export function monthElapsedFraction(now: Date): number {
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  return now.getDate() / daysInMonth;
+}
+
+/** Days left in `now`'s month including today (≥ 1). */
+export function daysLeftInMonth(now: Date): number {
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  return daysInMonth - now.getDate() + 1;
+}
+
+export interface MonthPace {
+  /** Straight-line projection of month-end spend at the current rate. */
+  projected: number;
+  /** Budget that "should" be used by now if spending evenly. */
+  expectedByNow: number;
+  /** Spend per remaining day (incl. today) that keeps you within budget; 0 when already over. */
+  dailyAllowance: number;
+  /** Spending faster than an even pace would allow. */
+  aheadOfPace: boolean;
+}
+
+/**
+ * Pace for the in-progress month. A straight-line projection is crude for lumpy
+ * spending (rent on the 1st), so the UI presents it as a guide, not a verdict.
+ */
+export function monthPace(spent: number, budget: number, now: Date): MonthPace {
+  const fraction = monthElapsedFraction(now);
+  const expectedByNow = budget * fraction;
+  return {
+    projected: spent / fraction,
+    expectedByNow,
+    dailyAllowance: Math.max(0, budget - spent) / daysLeftInMonth(now),
+    aheadOfPace: spent > expectedByNow,
+  };
+}
+
+/**
+ * A starting budget for a category: its average monthly net spend over the given
+ * (complete) months, rounded up to a tidy step. Returns 0 when there's no spend.
+ */
+export function suggestMonthlyBudget(index: SpendIndex, categoryId: string, months: MonthRef[], step = 10): number {
+  if (months.length === 0) return 0;
+  const total = months.reduce((sum, m) => sum + netSpentInMonth(index, categoryId, toMonthKey(m.year, m.month)), 0);
+  const avg = total / months.length;
+  return avg > 0 ? Math.ceil(avg / step) * step : 0;
 }
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Transaction } from '@/types/finance';
 import { format, startOfDay, differenceInDays, addDays } from 'date-fns';
-import { formatCurrency } from '@/lib/format';
+import { formatCurrency, formatCurrency0 } from '@/lib/format';
 
 interface NetWorthChartProps {
   transactions: Transaction[];
@@ -90,7 +90,7 @@ export function NetWorthChart({ transactions }: NetWorthChartProps) {
         />
         <YAxis
           tick={{ fill: 'hsl(var(--foreground))' }}
-          tickFormatter={(value) => `$${value.toLocaleString()}`}
+          tickFormatter={(value: number) => formatCurrency0(value)}
         />
         <Tooltip
           contentStyle={{

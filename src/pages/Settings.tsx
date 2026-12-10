@@ -1,14 +1,20 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useFinance } from '@/contexts/FinanceContext';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Plus, Trash2, Download, Trash, Upload } from 'lucide-react';
+import { Plus, Trash2, Download, Trash, Upload, Edit } from 'lucide-react';
 import { Account, Bank } from '@/types/finance';
 import { clearState } from '@/lib/db';
+import { createId, isHexColor } from '@/lib/ids';
+import { formatCurrency } from '@/lib/format';
+import { BANK_OPTIONS } from '@/lib/banks';
+import { toast } from '@/hooks/use-toast';
+import { UI_PREFS_STORAGE_KEY } from '@/contexts/UIPreferencesContext';
+import { InvalidStateError } from '@/state/appState';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 
 const CURRENCIES = [
@@ -27,94 +33,108 @@ const CURRENCIES = [
 export default function Settings() {
   const { state, dispatch, exportState, importState } = useFinance();
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
-  const [newAccountName, setNewAccountName] = useState('');
-  const [newAccountColor, setNewAccountColor] = useState('#3b82f6');
-  const [newAccountBank, setNewAccountBank] = useState<Bank>('OTHER');
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+  const [accountName, setAccountName] = useState('');
+  const [accountColor, setAccountColor] = useState('#3b82f6');
+  const [accountBank, setAccountBank] = useState<Bank>('OTHER');
+  const [deletingAccount, setDeletingAccount] = useState<Account | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [selectedImportFile, setSelectedImportFile] = useState<File | null>(null);
 
-  const handleCreateAccount = () => {
-    if (!newAccountName.trim()) return;
+  // Balance and count per account in one pass.
+  const accountStats = useMemo(() => {
+    const stats = new Map<string, { balance: number; count: number }>();
+    for (const t of state.transactions) {
+      const s = stats.get(t.accountId) ?? { balance: 0, count: 0 };
+      s.balance += t.amount;
+      s.count++;
+      stats.set(t.accountId, s);
+    }
+    return stats;
+  }, [state.transactions]);
 
-    const newAccount: Account = {
-      id: `acc-${Date.now()}`,
-      name: newAccountName.trim(),
-      color: newAccountColor,
-      bankId: newAccountBank,
-    };
+  const openCreateAccount = () => {
+    setEditingAccount(null);
+    setAccountName('');
+    setAccountColor('#3b82f6');
+    setAccountBank('OTHER');
+    setAccountDialogOpen(true);
+  };
 
-    dispatch({ type: 'ADD_ACCOUNT', account: newAccount });
-    setNewAccountName('');
-    setNewAccountColor('#3b82f6');
-    setNewAccountBank('OTHER');
+  const openEditAccount = (account: Account) => {
+    setEditingAccount(account);
+    setAccountName(account.name);
+    setAccountColor(isHexColor(account.color) ? account.color : '#3b82f6');
+    setAccountBank(account.bankId ?? 'OTHER');
+    setAccountDialogOpen(true);
+  };
+
+  const handleSaveAccount = () => {
+    const name = accountName.trim();
+    if (!name) {
+      toast({ title: 'Account name is required', variant: 'destructive' });
+      return;
+    }
+    if (editingAccount) {
+      dispatch({ type: 'UPDATE_ACCOUNT', id: editingAccount.id, updates: { name, color: accountColor, bankId: accountBank } });
+    } else {
+      dispatch({ type: 'ADD_ACCOUNT', account: { id: createId('acc'), name, color: accountColor, bankId: accountBank } });
+    }
     setAccountDialogOpen(false);
   };
 
-  const handleDeleteAccount = (accountId: string) => {
-    if (confirm('Are you sure? This will not delete associated transactions.')) {
-      dispatch({ type: 'DELETE_ACCOUNT', id: accountId });
-    }
+  const confirmDeleteAccount = () => {
+    if (!deletingAccount) return;
+    dispatch({ type: 'DELETE_ACCOUNT', id: deletingAccount.id });
+    toast({ title: 'Account deleted', description: deletingAccount.name });
+    setDeletingAccount(null);
   };
 
   const handleCurrencyChange = (currency: string) => {
     dispatch({ type: 'UPDATE_CURRENCY', currency });
   };
 
-  const handleExportJSON = () => {
-    exportState();
-  };
-
   const handleImportJSON = async (file: File) => {
     try {
-      await importState(file);
-      setImportDialogOpen(false);
-      // Show success message
-      alert('Data imported successfully! The page will reload.');
-      window.location.reload();
+      const warnings = await importState(file);
+      toast({
+        title: 'Data imported',
+        description: warnings.length ? `Imported with repairs: ${warnings.join(' ')}` : 'Your backup has been restored.',
+      });
     } catch (error) {
       console.error('Import error:', error);
-      alert('Failed to import JSON file. Please check the file format and try again.');
+      toast({
+        title: 'Import failed',
+        description: error instanceof InvalidStateError ? error.message : 'Could not read that file. Nothing was changed.',
+        variant: 'destructive',
+      });
+    } finally {
+      setImportDialogOpen(false);
+      setSelectedImportFile(null);
     }
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.type === 'application/json' || file.name.endsWith('.json')) {
-        setSelectedImportFile(file);
-        setImportDialogOpen(true);
-      } else {
-        alert('Please select a JSON file.');
-      }
-    }
     // Reset the input so the same file can be selected again
     e.target.value = '';
-  };
-
-  const handleConfirmImport = () => {
-    if (selectedImportFile) {
-      handleImportJSON(selectedImportFile);
+    if (!file) return;
+    if (file.type === 'application/json' || file.name.toLowerCase().endsWith('.json')) {
+      setSelectedImportFile(file);
+      setImportDialogOpen(true);
+    } else {
+      toast({ title: 'Please select a JSON file', variant: 'destructive' });
     }
   };
 
   const handleClearAllData = async () => {
-    if (confirm('Are you sure you want to clear all data? This action cannot be undone.')) {
-      await clearState();
-      dispatch({ type: 'RESET_STATE' });
-      window.location.reload();
-    }
+    await clearState();
+    localStorage.removeItem(UI_PREFS_STORAGE_KEY);
+    dispatch({ type: 'RESET_STATE' });
+    window.location.reload();
   };
 
-  const getAccountBalance = (accountId: string) => {
-    const transactionTotal = state.transactions
-      .filter(t => t.accountId === accountId)
-      .reduce((sum, t) => sum + t.amount, 0);
-    return transactionTotal;
-  };
-
-  const getAccountTransactionCount = (accountId: string) => {
-    return state.transactions.filter(t => t.accountId === accountId).length;
-  };
+  const deletingCount = deletingAccount ? accountStats.get(deletingAccount.id)?.count ?? 0 : 0;
 
   return (
     <div className="p-4 md:p-8 space-y-6 md:space-y-8">
@@ -131,66 +151,13 @@ export default function Settings() {
               <CardTitle>Accounts</CardTitle>
               <CardDescription>Manage your bank accounts</CardDescription>
             </div>
-            <Dialog open={accountDialogOpen} onOpenChange={setAccountDialogOpen}>
-              <DialogTrigger asChild>
-                <Button className={`w-full sm:w-auto ${state.accounts.length === 0 ? "animate-wiggle" : ""}`}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add Account
-                </Button>
-              </DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Create New Account</DialogTitle>
-                </DialogHeader>
-                <div className="space-y-4">
-                  <div className="space-y-2">
-                    <Label>Account Name</Label>
-                    <Input
-                      value={newAccountName}
-                      onChange={(e) => setNewAccountName(e.target.value)}
-                      placeholder="e.g., CBA Everyday"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Bank</Label>
-                    <Select value={newAccountBank} onValueChange={(value) => setNewAccountBank(value as Bank)}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select bank" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="CBA">CBA — Savings/Everyday</SelectItem>
-                        <SelectItem value="CBA_CC">CBA — Credit Card</SelectItem>
-                        <SelectItem value="STGEORGE">St.George</SelectItem>
-                        <SelectItem value="OTHER">Other</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">
-                      This determines the CSV format when importing transactions
-                    </p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Color</Label>
-                    <div className="flex gap-2">
-                      <input
-                        type="color"
-                        value={newAccountColor}
-                        onChange={(e) => setNewAccountColor(e.target.value)}
-                        className="h-10 w-20 rounded border border-input cursor-pointer"
-                      />
-                      <Input
-                        value={newAccountColor}
-                        onChange={(e) => setNewAccountColor(e.target.value)}
-                        placeholder="#3b82f6"
-                        className="flex-1 font-mono"
-                      />
-                    </div>
-                  </div>
-                  <Button onClick={handleCreateAccount} className="w-full">
-                    Create Account
-                  </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
+            <Button
+              onClick={openCreateAccount}
+              className={`w-full sm:w-auto ${state.accounts.length === 0 ? 'motion-safe:animate-wiggle' : ''}`}
+            >
+              <Plus className="h-4 w-4 mr-2" />
+              Add Account
+            </Button>
           </div>
         </CardHeader>
         <CardContent>
@@ -201,40 +168,36 @@ export default function Settings() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {state.accounts.map(account => {
-                const balance = getAccountBalance(account.id);
-                const transactionCount = getAccountTransactionCount(account.id);
-
+                const { balance, count } = accountStats.get(account.id) ?? { balance: 0, count: 0 };
                 return (
                   <Card key={account.id} className="relative group">
                     <CardHeader className="pb-3">
                       <div className="flex items-start justify-between">
-                        <div className="flex items-center gap-3">
-                          <div
-                            className="h-4 w-4 rounded-full"
-                            style={{ backgroundColor: account.color }}
-                          />
-                          <CardTitle className="text-lg">{account.name}</CardTitle>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="h-4 w-4 rounded-full shrink-0" style={{ backgroundColor: account.color }} />
+                          <CardTitle className="text-lg truncate">{account.name}</CardTitle>
                         </div>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 opacity-0 group-hover:opacity-100 transition-opacity"
-                          onClick={() => handleDeleteAccount(account.id)}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
+                        <div className="flex md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity">
+                          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEditAccount(account)} aria-label={`Edit ${account.name}`}>
+                            <Edit className="h-4 w-4" />
+                          </Button>
+                          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDeletingAccount(account)} aria-label={`Delete ${account.name}`}>
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </div>
                       </div>
                     </CardHeader>
                     <CardContent className="space-y-2">
                       <div>
-                        <p className="text-xs text-muted-foreground">Balance</p>
+                        <p className="text-xs text-muted-foreground">Net of transactions</p>
                         <p className={`text-2xl font-bold font-mono ${balance >= 0 ? 'text-success' : 'text-destructive'}`}>
-                          ${balance.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
+                          {formatCurrency(balance)}
                         </p>
                       </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">{transactionCount} transactions</p>
-                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {count} transaction{count !== 1 ? 's' : ''}
+                        {account.bankId && account.bankId !== 'OTHER' ? ` · ${BANK_OPTIONS.find(b => b.value === account.bankId)?.label}` : ''}
+                      </p>
                     </CardContent>
                   </Card>
                 );
@@ -243,6 +206,72 @@ export default function Settings() {
           )}
         </CardContent>
       </Card>
+
+      {/* Account create/edit dialog */}
+      <Dialog open={accountDialogOpen} onOpenChange={setAccountDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingAccount ? 'Edit Account' : 'Create New Account'}</DialogTitle>
+            <DialogDescription className="sr-only">Account name, bank CSV format and colour</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="account-name">Account Name</Label>
+              <Input id="account-name" value={accountName} onChange={e => setAccountName(e.target.value)} placeholder="e.g., CBA Everyday" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="account-bank">Bank</Label>
+              <Select value={accountBank} onValueChange={value => setAccountBank(value as Bank)}>
+                <SelectTrigger id="account-bank">
+                  <SelectValue placeholder="Select bank" />
+                </SelectTrigger>
+                <SelectContent>
+                  {BANK_OPTIONS.map(b => (
+                    <SelectItem key={b.value} value={b.value}>{b.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">This determines the CSV format when importing transactions</p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="account-color">Color</Label>
+              <div className="flex gap-2">
+                <input
+                  id="account-color"
+                  type="color"
+                  value={accountColor}
+                  onChange={e => setAccountColor(e.target.value)}
+                  className="h-10 w-20 rounded border border-input cursor-pointer"
+                />
+                <Input value={accountColor} onChange={e => setAccountColor(e.target.value)} placeholder="#3b82f6" className="flex-1 font-mono" aria-label="Color hex value" />
+              </div>
+            </div>
+            <Button onClick={handleSaveAccount} className="w-full">
+              {editingAccount ? 'Save Changes' : 'Create Account'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete account confirmation */}
+      <AlertDialog open={deletingAccount !== null} onOpenChange={open => !open && setDeletingAccount(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete “{deletingAccount?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deletingCount > 0
+                ? `This also deletes its ${deletingCount} transaction${deletingCount !== 1 ? 's' : ''}. Export a backup first if you might need them.`
+                : 'This account has no transactions.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDeleteAccount} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Currency Section */}
       <Card>
@@ -285,7 +314,7 @@ export default function Settings() {
               <p className="text-sm text-muted-foreground mb-4">
                 Download all your transactions, accounts, categories, and settings as a JSON file for backup or migration.
               </p>
-              <Button onClick={handleExportJSON} variant="outline">
+              <Button onClick={exportState} variant="outline">
                 <Download className="h-4 w-4 mr-2" />
                 Export to JSON
               </Button>
@@ -342,7 +371,7 @@ export default function Settings() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleConfirmImport} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+            <AlertDialogAction onClick={() => selectedImportFile && handleImportJSON(selectedImportFile)} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
               Yes, import and overwrite
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -360,13 +389,13 @@ export default function Settings() {
             <div>
               <h4 className="font-semibold mb-1">Clear All Data</h4>
               <p className="text-sm text-muted-foreground mb-4">
-                This will permanently delete all your transactions, accounts, categories, and settings from local storage. This action cannot be undone.
+                This will permanently delete all your transactions, accounts, categories, rules, budgets and settings from this browser. This action cannot be undone.
               </p>
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button variant="destructive">
                     <Trash className="h-4 w-4 mr-2" />
-                    Clear LocalStorage
+                    Clear all data
                   </Button>
                 </AlertDialogTrigger>
                 <AlertDialogContent>

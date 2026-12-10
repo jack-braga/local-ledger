@@ -5,21 +5,14 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { X, ChevronDown, ChevronUp } from 'lucide-react';
-import { startOfDay, endOfDay } from 'date-fns';
-import { Transaction } from '@/types/finance';
-import { getTransactionType } from '@/utils/categoryMatcher';
 import { DateRangePicker } from '@/components/DateRangePicker';
 import { Badge } from '@/components/ui/badge';
-
-export interface TransactionFilters {
-  dateRange: {
-    startDate: Date | null;
-    endDate: Date | null;
-  };
-  transactionTypes: string[]; // 'INCOME', 'EXPENSE', or 'all'
-  accountIds: string[]; // empty array means all accounts
-  categoryIds: string[]; // empty array means all categories
-}
+import {
+  TransactionFilters,
+  DEFAULT_FILTERS,
+  UNCATEGORIZED_FILTER_ID,
+  countActiveFilters,
+} from '@/utils/transactionFilters';
 
 interface TransactionFiltersProps {
   filters: TransactionFilters;
@@ -72,7 +65,7 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
   };
 
   const selectAllCategories = () => {
-    const allCategoryIds = state.categories.map(category => category.id);
+    const allCategoryIds = [...state.categories.map(category => category.id), UNCATEGORIZED_FILTER_ID];
     updateFilters({ categoryIds: allCategoryIds });
   };
 
@@ -81,32 +74,11 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
   };
 
   const clearFilters = () => {
-    onFiltersChange({
-      dateRange: {
-        startDate: null,
-        endDate: null,
-      },
-      transactionTypes: ['all'],
-      accountIds: [],
-      categoryIds: [],
-    });
+    onFiltersChange(DEFAULT_FILTERS);
   };
 
-  const hasActiveFilters = 
-    filters.dateRange.startDate !== null ||
-    filters.dateRange.endDate !== null ||
-    (filters.transactionTypes.length > 0 && !filters.transactionTypes.includes('all')) ||
-    filters.accountIds.length > 0 ||
-    filters.categoryIds.length > 0;
-
-  const getActiveFilterCount = () => {
-    let count = 0;
-    if (filters.dateRange.startDate !== null || filters.dateRange.endDate !== null) count++;
-    if (filters.transactionTypes.length > 0 && !filters.transactionTypes.includes('all')) count++;
-    if (filters.accountIds.length > 0) count++;
-    if (filters.categoryIds.length > 0) count++;
-    return count;
-  };
+  const activeFilterCount = countActiveFilters(filters);
+  const hasActiveFilters = activeFilterCount > 0;
 
   return (
     <Card>
@@ -118,7 +90,7 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
                 <CardTitle className="text-base md:text-lg">Filters</CardTitle>
                 {hasActiveFilters && !isOpen && (
                   <Badge variant="secondary" className="ml-2">
-                    {getActiveFilterCount()}
+                    {activeFilterCount}
                   </Badge>
                 )}
               </div>
@@ -143,7 +115,7 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
               dateFrom={filters.dateRange.startDate || undefined}
               dateTo={filters.dateRange.endDate || undefined}
               align="start"
-              locale="en-US"
+              locale="en-AU"
               showCompare={false}
             />
             {hasActiveFilters && (
@@ -216,10 +188,7 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
         {/* Categories Filter */}
         <div className="space-y-2">
           <Label>Categories</Label>
-          {state.categories.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No categories available</p>
-          ) : (
-            <div className="space-y-2">
+          <div className="space-y-2">
               <div className="flex gap-2">
                 <Button
                   variant="outline"
@@ -237,6 +206,15 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
                 </Button>
               </div>
               <div className="flex flex-wrap gap-2">
+                <Button
+                  variant={filters.categoryIds.includes(UNCATEGORIZED_FILTER_ID) ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => toggleCategory(UNCATEGORIZED_FILTER_ID)}
+                  className="flex items-center gap-2"
+                >
+                  <div className="h-2 w-2 rounded-full border border-current" />
+                  Uncategorized
+                </Button>
                 {state.categories.map((category) => (
                   <Button
                     key={category.id}
@@ -253,8 +231,7 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
                   </Button>
                 ))}
               </div>
-            </div>
-          )}
+          </div>
         </div>
           </CardContent>
         </CollapsibleContent>
@@ -262,54 +239,3 @@ export function TransactionFiltersComponent({ filters, onFiltersChange }: Transa
     </Card>
   );
 }
-
-/**
- * Utility function to apply filters to transactions
- * Optimized with Set-based lookups for O(1) performance instead of O(n) array.includes()
- */
-export function applyTransactionFilters(
-  transactions: Transaction[],
-  filters: TransactionFilters
-): Transaction[] {
-  let filtered = [...transactions];
-
-  // Apply date range filter
-  const startDate = filters.dateRange.startDate ? startOfDay(filters.dateRange.startDate).getTime() : null;
-  const endDate = filters.dateRange.endDate ? endOfDay(filters.dateRange.endDate).getTime() : null;
-
-  if (startDate || endDate) {
-    filtered = filtered.filter((t) => {
-      const transactionTime = new Date(t.date).getTime();
-      if (startDate && transactionTime < startDate) return false;
-      if (endDate && transactionTime > endDate) return false;
-      return true;
-    });
-  }
-
-  // Apply transaction types filter - optimized with Set
-  if (filters.transactionTypes.length > 0 && !filters.transactionTypes.includes('all')) {
-    const transactionTypesSet = new Set(filters.transactionTypes);
-    filtered = filtered.filter((t) => {
-      const transactionType = getTransactionType(t.amount);
-      return transactionTypesSet.has(transactionType);
-    });
-  }
-
-  // Apply accounts filter - optimized with Set for O(1) lookup
-  if (filters.accountIds.length > 0) {
-    const accountIdsSet = new Set(filters.accountIds);
-    filtered = filtered.filter((t) => accountIdsSet.has(t.accountId));
-  }
-
-  // Apply categories filter - optimized with Set for O(1) lookup
-  if (filters.categoryIds.length > 0) {
-    const categoryIdsSet = new Set(filters.categoryIds);
-    filtered = filtered.filter((t) => {
-      if (!t.categoryId) return false;
-      return categoryIdsSet.has(t.categoryId);
-    });
-  }
-
-  return filtered;
-}
-

@@ -1,16 +1,20 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useFinance } from '@/contexts/FinanceContext';
 import { useUIPreferences } from '@/contexts/UIPreferencesContext';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { TrendingUp, TrendingDown, DollarSign, CreditCard, Target, RefreshCw } from 'lucide-react';
+import { TrendingUp, TrendingDown, DollarSign, CreditCard, Target, RefreshCw, Tags } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { NetWorthChart } from '@/components/NetWorthChart';
 import { CategorySpendingChart, CategoryChartMode } from '@/components/CategorySpendingChart';
 import { CashFlowChart } from '@/components/CashFlowChart';
+import { MonthInsights, PeriodLists } from '@/components/DashboardInsights';
 import { getTransactionType } from '@/utils/categoryMatcher';
-import { TransactionFiltersComponent, applyTransactionFilters } from '@/components/TransactionFilters';
+import { TransactionFiltersComponent } from '@/components/TransactionFilters';
+import { applyTransactionFilters, DEFAULT_FILTERS, UNCATEGORIZED_FILTER_ID } from '@/utils/transactionFilters';
 import {
   buildSpendIndex,
   calculateAllRangeBudgetStatuses,
@@ -26,6 +30,7 @@ import { formatCurrency, formatCurrency0 } from '@/lib/format';
 export default function Dashboard() {
   const { state } = useFinance();
   const { filters, setFilters } = useUIPreferences();
+  const navigate = useNavigate();
 
   // Apply filters to transactions
   const filteredTransactions = useMemo(() => {
@@ -158,10 +163,16 @@ export default function Dashboard() {
     [state.categories]
   );
 
+  // "This month" insights respect the account filter but not the date filter.
+  const accountTransactions = useMemo(
+    () => applyTransactionFilters(state.transactions, { ...DEFAULT_FILTERS, accountIds: filters.accountIds }),
+    [state.transactions, filters.accountIds],
+  );
+
   // Recurring expense detection
   const recurringExpenses = useMemo(
-    () => detectRecurringExpenses(state.transactions),
-    [state.transactions]
+    () => detectRecurringExpenses(accountTransactions),
+    [accountTransactions]
   );
 
   const monthlyRecurringTotal = useMemo(
@@ -209,6 +220,25 @@ export default function Dashboard() {
       {/* Filters */}
       <TransactionFiltersComponent filters={filters} onFiltersChange={setFilters} />
 
+      {stats.uncategorized > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/5 px-4 py-3 text-sm">
+          <span className="flex items-center gap-2">
+            <Tags className="h-4 w-4 text-warning" />
+            {stats.uncategorized} transaction{stats.uncategorized !== 1 ? 's are' : ' is'} uncategorised — they're missing from category totals and budgets.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setFilters({ ...DEFAULT_FILTERS, dateRange: filters.dateRange, accountIds: filters.accountIds, categoryIds: [UNCATEGORIZED_FILTER_ID] });
+              navigate('/transactions');
+            }}
+          >
+            Review
+          </Button>
+        </div>
+      )}
+
       {/* Stats Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6">
         <Card>
@@ -239,7 +269,7 @@ export default function Dashboard() {
             <div className={`text-lg md:text-2xl font-bold font-mono ${
               stats.thirtyDayProjection >= 0 ? 'text-success' : 'text-destructive'
             }`}>
-              {stats.thirtyDayProjection >= 0 ? '+' : ''}{formatCurrency(stats.thirtyDayProjection)}
+              {formatCurrency(stats.thirtyDayProjection, { signed: true })}
             </div>
             <p className="text-xs text-muted-foreground mt-1 hidden md:block">
               {stats.daysInRange > 0
@@ -295,6 +325,17 @@ export default function Dashboard() {
           </Card>
         )}
       </div>
+
+      {state.transactions.length > 0 && (
+        <MonthInsights
+          transactions={accountTransactions}
+          budgets={state.budgets}
+          recurring={recurringExpenses}
+          categoriesById={categoriesMap}
+          accountIds={filters.accountIds}
+          now={now}
+        />
+      )}
 
       {/* Budget Progress Widget */}
       {hasBudgets && topBudgetStatuses.length > 0 && (
@@ -418,6 +459,8 @@ export default function Dashboard() {
             <CashFlowChart transactions={filteredTransactions} />
           </CardContent>
         </Card>
+
+        <PeriodLists transactions={filteredTransactions} categoriesById={categoriesMap} />
 
         {recurringExpenses.length > 0 && (
           <Card>

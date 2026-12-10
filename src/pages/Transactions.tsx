@@ -1,257 +1,210 @@
-import { useMemo, useState, useDeferredValue } from 'react';
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import { useFinance } from '@/contexts/FinanceContext';
 import { useUIPreferences } from '@/contexts/UIPreferencesContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
-import { format } from 'date-fns';
-import { Search, MoreVertical, Plus, Edit, Trash2, Upload, X } from 'lucide-react';
+import { Search, Plus, Trash2, Upload, X } from 'lucide-react';
 import { Transaction } from '@/types/finance';
-import { getTransactionType } from '@/utils/categoryMatcher';
 import { ImportWizard } from '@/components/ImportWizard';
-import { TransactionFiltersComponent, TransactionFilters, applyTransactionFilters } from '@/components/TransactionFilters';
+import { TransactionFiltersComponent } from '@/components/TransactionFilters';
 import { TransactionRow } from '@/components/TransactionRow';
+import { TransactionFormDialog, TransactionFormValues } from '@/components/TransactionFormDialog';
+import { CategorySelect } from '@/components/CategorySelect';
+import { SimilarTransactionsDialog } from '@/components/SimilarTransactionsDialog';
+import { buildSimilarityIndex, findSimilarTransactions, merchantKey, suggestCategory } from '@/utils/similarTransactions';
+import { Category } from '@/types/finance';
+import { showUndoToast } from '@/lib/undoToast';
+import { toast } from '@/hooks/use-toast';
+import { createId } from '@/lib/ids';
+import { formatCurrency } from '@/lib/format';
+import {
+  TransactionFilters,
+  applyTransactionFilters,
+  searchTransactions,
+  sortByDateDesc,
+} from '@/utils/transactionFilters';
 
-// Column width constants - using minmax for relative sizing with minimums
-// Format: minmax(minimum-pixels, relative-size)
-const GRID_TEMPLATE_COLUMNS = `
-  minmax(50px, 0.25fr)
-  minmax(100px, 0.5fr)
-  minmax(150px, 3fr)
-  minmax(120px, 1fr)
-  minmax(80px, 0.5fr)
-  minmax(150px, 1fr)
-  minmax(100px, 0.75fr)
-  minmax(50px, 0.5fr)
-`.trim().replace(/\s+/g, ' ');
+// Column widths: minmax(minimum, relative share).
+const GRID_TEMPLATE_COLUMNS = [
+  'minmax(50px, 0.25fr)',
+  'minmax(100px, 0.5fr)',
+  'minmax(150px, 3fr)',
+  'minmax(120px, 1fr)',
+  'minmax(80px, 0.5fr)',
+  'minmax(220px, 1.4fr)', // category: room for a suggestion chip + the dropdown
+  'minmax(100px, 0.75fr)',
+  'minmax(50px, 0.5fr)',
+].join(' ');
 
 const SCROLLBAR_WIDTH = 17;
+// Stable object so memoised rows don't re-render on every parent render.
+const ROW_STYLE = { paddingRight: SCROLLBAR_WIDTH } as const;
+const HEADER_CELL = 'px-4 flex items-center font-medium text-muted-foreground';
 
 export default function Transactions() {
   const { state, dispatch } = useFinance();
   const { isCompressed, setIsCompressed, filters, setFilters } = useUIPreferences();
   const [search, setSearch] = useState('');
-  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
-  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
-  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
-  const [isBulkCategorizeDialogOpen, setIsBulkCategorizeDialogOpen] = useState(false);
-  const [isBulkDeleteDialogOpen, setIsBulkDeleteDialogOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const [bulkCategorizeOpen, setBulkCategorizeOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
   const [rawSelectedIds, setRawSelectedIds] = useState<Set<string>>(new Set());
   const [bulkCategoryId, setBulkCategoryId] = useState<string | null>(null);
-  const [editFormData, setEditFormData] = useState<Partial<Transaction>>({});
-  const [newTransaction, setNewTransaction] = useState<Partial<Transaction>>({
-    date: new Date().toISOString().split('T')[0],
-    amount: 0,
-    currency: 'USD',
-    accountId: state.accounts[0]?.id || '',
-    categoryId: null,
-    isManualEntry: true,
-  });
+  const [similarFor, setSimilarFor] = useState<Transaction | null>(null);
 
-  // Defer search value for performance - UI updates immediately, filtering happens after urgent updates
+  // Typing stays responsive; filtering runs on the deferred value.
   const deferredSearch = useDeferredValue(search);
 
+  const accountsMap = useMemo(() => new Map(state.accounts.map(a => [a.id, a])), [state.accounts]);
+  const categoriesMap = useMemo(() => new Map(state.categories.map(c => [c.id, c])), [state.categories]);
+
   const filteredTransactions = useMemo(() => {
-    let filtered = applyTransactionFilters(state.transactions, filters);
-    
-    // Apply search filter using deferred value
-    if (deferredSearch) {
-      const searchLower = deferredSearch.toLowerCase();
-      filtered = filtered.filter(t => 
-        t.description.toLowerCase().includes(searchLower)
-      );
+    // applyTransactionFilters always returns a fresh array, so sorting in place is safe.
+    const filtered = searchTransactions(applyTransactionFilters(state.transactions, filters), deferredSearch, categoriesMap);
+    return sortByDateDesc(filtered);
+  }, [state.transactions, filters, deferredSearch, categoriesMap]);
+
+  // "What was this?" support: index descriptions once per data change.
+  const similarityIndex = useMemo(() => buildSimilarityIndex(state.transactions), [state.transactions]);
+  // Per-row category suggestions for uncategorised rows, computed lazily as rows
+  // scroll into view and cached (stable objects keep memoised rows from re-rendering).
+  // Deps are intentionally the inputs of the cached values: a new index or category map starts a fresh cache.
+  const suggestionCache = useMemo(
+    () => new Map<string, Category | undefined>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [similarityIndex, categoriesMap],
+  );
+  const getSuggestion = (transaction: Transaction): Category | undefined => {
+    if (transaction.categoryId) return undefined;
+    if (!suggestionCache.has(transaction.id)) {
+      const suggestion = suggestCategory(findSimilarTransactions(similarityIndex, transaction, { minScore: 0.6, limit: 25 }));
+      suggestionCache.set(transaction.id, suggestion ? categoriesMap.get(suggestion.categoryId) : undefined);
     }
-    
-    return filtered.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [state.transactions, filters, deferredSearch]);
+    return suggestionCache.get(transaction.id);
+  };
+  const similarMatches = useMemo(
+    () => (similarFor ? findSimilarTransactions(similarityIndex, similarFor) : []),
+    [similarFor, similarityIndex],
+  );
 
-  // Lookup maps for O(1) access instead of O(n) .find() calls
-  const accountsMap = useMemo(() => {
-    return new Map(state.accounts.map(a => [a.id, a]));
-  }, [state.accounts]);
+  const filteredTotal = useMemo(
+    () => filteredTransactions.reduce((sum, t) => sum + t.amount, 0),
+    [filteredTransactions],
+  );
 
-  const categoriesMap = useMemo(() => {
-    return new Map(state.categories.map(c => [c.id, c]));
-  }, [state.categories]);
-
-  // Derived state: Compute valid selection as intersection of raw selection and visible transactions
+  // Selection is the intersection of what was ticked and what is visible.
   const validSelection = useMemo(() => {
     const visibleIds = new Set(filteredTransactions.map(t => t.id));
-    // Intersection: Keep only IDs that are present in BOTH sets
     return new Set([...rawSelectedIds].filter(id => visibleIds.has(id)));
   }, [rawSelectedIds, filteredTransactions]);
 
-  // Selection helper functions
-  const isAllSelected = useMemo(() => {
-    return filteredTransactions.length > 0 && validSelection.size === filteredTransactions.length;
-  }, [filteredTransactions, validSelection]);
+  const isAllSelected = filteredTransactions.length > 0 && validSelection.size === filteredTransactions.length;
+  const isIndeterminate = validSelection.size > 0 && !isAllSelected;
 
-  const isIndeterminate = useMemo(() => {
-    return validSelection.size > 0 && validSelection.size < filteredTransactions.length;
-  }, [filteredTransactions, validSelection]);
+  // Latest-state ref so the row callbacks below can stay referentially stable.
+  const transactionsRef = useRef(state.transactions);
+  transactionsRef.current = state.transactions;
 
-  // Explicit action handlers: Reset selection when view changes
   const handleFilterChange = (newFilters: TransactionFilters) => {
     setFilters(newFilters);
-    setRawSelectedIds(new Set()); // Explicitly reset selection
+    setRawSelectedIds(new Set());
   };
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearch(e.target.value);
-    setRawSelectedIds(new Set()); // Explicitly reset selection
-  };
-
-  const handleSelectAll = (checked: boolean) => {
-    setRawSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (checked) {
-        filteredTransactions.forEach(t => next.add(t.id));
-      } else {
-        filteredTransactions.forEach(t => next.delete(t.id));
-      }
-      return next;
-    });
-  };
-
-  const handleSelectTransaction = (transactionId: string) => {
-    setRawSelectedIds((prev) => {
-      // 'prev' is guaranteed to be the current, up-to-date Set
-      const next = new Set(prev);
-      if (next.has(transactionId)) {
-        next.delete(transactionId);
-      } else {
-        next.add(transactionId);
-      }
-      return next;
-    });
-  };
-
-  const clearSelection = () => {
     setRawSelectedIds(new Set());
   };
 
-  const handleCategoryChange = (transactionId: string, categoryId: string) => {
-    dispatch({
-      type: 'UPDATE_TRANSACTION',
-      id: transactionId,
-      updates: { categoryId },
+  const handleSelectAll = (checked: boolean) => {
+    setRawSelectedIds(prev => {
+      const next = new Set(prev);
+      filteredTransactions.forEach(t => (checked ? next.add(t.id) : next.delete(t.id)));
+      return next;
     });
   };
 
-  const handleEdit = (transaction: Transaction) => {
-    setSelectedTransaction(transaction);
-    const dateStr = transaction.date.includes('T') 
-      ? transaction.date.split('T')[0] 
-      : new Date(transaction.date).toISOString().split('T')[0];
-    setEditFormData({
-      date: dateStr,
-      description: transaction.description,
-      amount: transaction.amount,
-      accountId: transaction.accountId,
-      categoryId: transaction.categoryId,
+  const handleSelectTransaction = useCallback((id: string) => {
+    setRawSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
-    setIsEditDialogOpen(true);
-  };
+  }, []);
 
-  const handleDelete = (transaction: Transaction) => {
-    setSelectedTransaction(transaction);
-    setIsDeleteDialogOpen(true);
-  };
+  const handleCategoryChange = useCallback(
+    (id: string, categoryId: string | null) => {
+      dispatch({ type: 'UPDATE_TRANSACTION', id, updates: { categoryId } });
+    },
+    [dispatch],
+  );
 
-  const confirmDelete = () => {
-    if (selectedTransaction) {
-      dispatch({ type: 'DELETE_TRANSACTION', id: selectedTransaction.id });
-      setIsDeleteDialogOpen(false);
-      setSelectedTransaction(null);
-    }
-  };
+  const handleEdit = useCallback((transaction: Transaction) => {
+    setEditing(transaction);
+    setFormOpen(true);
+  }, []);
 
-  const saveEdit = () => {
-    if (selectedTransaction && editFormData) {
-      const dateValue = editFormData.date as string;
-      const updates: Partial<Transaction> = {
-        ...editFormData,
-        date: dateValue ? new Date(dateValue + 'T00:00:00').toISOString() : selectedTransaction.date,
-      };
+  const deleteWithUndo = useCallback(
+    (ids: string[]) => {
+      const idSet = new Set(ids);
+      const removed = transactionsRef.current.filter(t => idSet.has(t.id));
+      if (removed.length === 0) return;
+      dispatch({ type: 'DELETE_TRANSACTIONS', ids });
+      showUndoToast(
+        removed.length === 1 ? 'Transaction deleted' : `${removed.length} transactions deleted`,
+        removed.length === 1 ? removed[0].description : 'You can undo this for a few seconds.',
+        () => dispatch({ type: 'ADD_TRANSACTIONS', transactions: removed }),
+      );
+    },
+    [dispatch],
+  );
+
+  const handleShowSimilar = useCallback((transaction: Transaction) => setSimilarFor(transaction), []);
+
+  const handleDelete = useCallback((transaction: Transaction) => deleteWithUndo([transaction.id]), [deleteWithUndo]);
+
+  const handleSubmitForm = (values: TransactionFormValues) => {
+    if (editing) {
+      dispatch({ type: 'UPDATE_TRANSACTION', id: editing.id, updates: values });
+    } else {
       dispatch({
-        type: 'UPDATE_TRANSACTION',
-        id: selectedTransaction.id,
-        updates,
+        type: 'ADD_TRANSACTIONS',
+        transactions: [{ ...values, id: createId('txn'), currency: state.currency, isManualEntry: true }],
       });
-      setIsEditDialogOpen(false);
-      setSelectedTransaction(null);
-      setEditFormData({});
-    }
-  };
-
-  const saveNewTransaction = () => {
-    if (newTransaction.date && newTransaction.description && newTransaction.accountId) {
-      const dateStr = newTransaction.date as string;
-      const transaction: Transaction = {
-        id: crypto.randomUUID(),
-        date: new Date(dateStr + 'T00:00:00').toISOString(),
-        description: newTransaction.description || '',
-        amount: newTransaction.amount || 0,
-        currency: newTransaction.currency || 'USD',
-        accountId: newTransaction.accountId,
-        categoryId: newTransaction.categoryId || null,
-        isManualEntry: true,
-      };
-      dispatch({ type: 'ADD_TRANSACTIONS', transactions: [transaction] });
-      setIsAddDialogOpen(false);
-      setNewTransaction({
-        date: new Date().toISOString().split('T')[0],
-        amount: 0,
-        currency: 'USD',
-        accountId: state.accounts[0]?.id || '',
-        categoryId: null,
-        isManualEntry: true,
-      });
-    }
-  };
-
-  const getTypeColor = (type: string) => {
-    switch (type) {
-      case 'INCOME': return 'bg-success/10 text-success border-success/20';
-      case 'EXPENSE': return 'bg-destructive/10 text-destructive border-destructive/20';
-      default: return 'bg-muted text-muted-foreground';
     }
   };
 
   const handleBulkCategorize = () => {
     if (validSelection.size === 0) return;
-
-    validSelection.forEach((id) => {
-      dispatch({
-        type: 'UPDATE_TRANSACTION',
-        id,
-        updates: { categoryId: bulkCategoryId === 'uncategorized' || bulkCategoryId === null ? null : bulkCategoryId },
-      });
-    });
+    dispatch({ type: 'UPDATE_TRANSACTIONS', ids: [...validSelection], updates: { categoryId: bulkCategoryId } });
     setRawSelectedIds(new Set());
-    setIsBulkCategorizeDialogOpen(false);
+    setBulkCategorizeOpen(false);
     setBulkCategoryId(null);
   };
 
   const handleBulkDelete = () => {
-    if (validSelection.size === 0) return;
-
-    validSelection.forEach((id) => {
-      dispatch({ type: 'DELETE_TRANSACTION', id });
-    });
+    deleteWithUndo([...validSelection]);
     setRawSelectedIds(new Set());
-    setIsBulkDeleteDialogOpen(false);
+    setBulkDeleteOpen(false);
   };
 
   return (
@@ -261,31 +214,32 @@ export default function Transactions() {
           <h1 className="text-2xl md:text-3xl font-bold">Transactions</h1>
           <p className="text-muted-foreground mt-1 text-sm md:text-base">View and categorize your transactions</p>
         </div>
-        <Button onClick={() => setImportOpen(true)} className={`w-full sm:w-auto ${state.transactions.length === 0 ? "animate-wiggle" : ""}`}>
+        <Button
+          onClick={() => setImportOpen(true)}
+          className={`w-full sm:w-auto ${state.transactions.length === 0 ? 'motion-safe:animate-wiggle' : ''}`}
+        >
           <Upload className="h-4 w-4 mr-2" />
           Import CSV
         </Button>
       </div>
 
-      {/* Filters */}
       <TransactionFiltersComponent filters={filters} onFiltersChange={handleFilterChange} />
 
-      {/* Search Bar */}
       <Card>
         <CardContent className="pt-6">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Search descriptions..."
+              placeholder="Search description, notes, category or amount…"
               value={search}
               onChange={handleSearchChange}
               className="pl-9"
+              aria-label="Search transactions"
             />
           </div>
         </CardContent>
       </Card>
 
-      {/* Bulk Actions Bar */}
       {validSelection.size > 0 && (
         <Card>
           <CardContent className="pt-4 md:pt-6">
@@ -293,27 +247,19 @@ export default function Transactions() {
               <Badge variant="secondary" className="px-3 py-1">
                 {validSelection.size} selected
               </Badge>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={clearSelection}
-              >
+              <Button variant="outline" size="sm" onClick={() => setRawSelectedIds(new Set())}>
                 <X className="h-4 w-4 mr-1 md:mr-2" />
                 <span className="hidden sm:inline">Clear Selection</span>
                 <span className="sm:hidden">Clear</span>
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setIsBulkCategorizeDialogOpen(true)}
-              >
+              <Button variant="outline" size="sm" onClick={() => setBulkCategorizeOpen(true)}>
                 <span className="hidden sm:inline">Bulk Categorize</span>
                 <span className="sm:hidden">Categorize</span>
               </Button>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setIsBulkDeleteDialogOpen(true)}
+                onClick={() => setBulkDeleteOpen(true)}
                 className="text-destructive hover:text-destructive"
               >
                 <Trash2 className="h-4 w-4 mr-1 md:mr-2" />
@@ -333,13 +279,16 @@ export default function Transactions() {
               <Label htmlFor="compress-toggle" className="text-sm text-muted-foreground">
                 Compressed
               </Label>
-              <Switch
-                id="compress-toggle"
-                checked={isCompressed}
-                onCheckedChange={setIsCompressed}
-              />
+              <Switch id="compress-toggle" checked={isCompressed} onCheckedChange={setIsCompressed} />
             </div>
-            <Button onClick={() => setIsAddDialogOpen(true)} size="sm" className="md:size-default">
+            <Button
+              onClick={() => {
+                setEditing(null);
+                setFormOpen(true);
+              }}
+              size="sm"
+              className="md:size-default"
+            >
               <Plus className="h-4 w-4 mr-1 md:mr-2" />
               <span className="hidden sm:inline">Add Transaction</span>
               <span className="sm:hidden">Add</span>
@@ -347,75 +296,60 @@ export default function Transactions() {
           </div>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="relative w-full flex flex-col overflow-x-auto" style={{ height: 'calc(100vh - 250px)', minHeight: '400px' }}>
-            {/* Header - Div-based with same grid template as rows */}
+          <div
+            className="relative w-full flex flex-col overflow-x-auto"
+            style={{ height: 'calc(100vh - 250px)', minHeight: '400px' }}
+          >
             <div
               className="grid border-b text-sm h-12 bg-muted/50 flex-shrink-0"
-              style={{
-                gridTemplateColumns: GRID_TEMPLATE_COLUMNS,
-                paddingRight: SCROLLBAR_WIDTH,
-              }}
+              style={{ gridTemplateColumns: GRID_TEMPLATE_COLUMNS, paddingRight: SCROLLBAR_WIDTH }}
             >
-              <div className="px-4 flex items-center align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0">
+              <div className={HEADER_CELL}>
                 <Checkbox
                   checked={isIndeterminate ? 'indeterminate' : isAllSelected}
-                  onCheckedChange={handleSelectAll}
+                  onCheckedChange={checked => handleSelectAll(checked === true)}
+                  aria-label="Select all visible transactions"
                 />
               </div>
-              <div className="px-4 flex items-center align-middle font-medium text-muted-foreground">
-                Date
-              </div>
-              <div className="px-4 flex items-center align-middle font-medium text-muted-foreground">
-                Description
-              </div>
-              <div className="px-4 flex items-center align-middle font-medium text-muted-foreground">
-                Account
-              </div>
-              <div className="px-4 flex items-center align-middle font-medium text-muted-foreground">
-                Type
-              </div>
-              <div className="px-4 flex items-center align-middle font-medium text-muted-foreground">
-                Category
-              </div>
-              <div className="px-4 flex items-center align-middle font-medium text-muted-foreground justify-end">
-                Amount
-              </div>
-              <div className="px-4 flex items-center align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0">
-              </div>
+              <div className={HEADER_CELL}>Date</div>
+              <div className={HEADER_CELL}>Description</div>
+              <div className={HEADER_CELL}>Account</div>
+              <div className={HEADER_CELL}>Type</div>
+              <div className={HEADER_CELL}>Category</div>
+              <div className={`${HEADER_CELL} justify-end`}>Amount</div>
+              <div className={HEADER_CELL} />
             </div>
 
-            {/* Virtualized Body */}
             {filteredTransactions.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground text-sm flex-1">
-                No transactions found. Import a CSV or add a transaction to get started.
+                {state.transactions.length === 0
+                  ? 'No transactions yet. Import a CSV or add a transaction to get started.'
+                  : 'No transactions match your filters or search.'}
               </div>
             ) : (
               <div className="flex-1">
                 <Virtuoso
                   data={filteredTransactions}
                   style={{ height: '100%' }}
-                  itemContent={(index, transaction) => {
-                    const account = accountsMap.get(transaction.accountId);
-                    const category = transaction.categoryId ? categoriesMap.get(transaction.categoryId) : undefined;
-
-                    return (
-                      <TransactionRow
-                        transaction={transaction}
-                        account={account}
-                        category={category}
-                        isSelected={rawSelectedIds.has(transaction.id)}
-                        isCompressed={isCompressed}
-                        style={{ paddingRight: SCROLLBAR_WIDTH }} // react-virtuoso handles positioning internally
-                        gridTemplateColumns={GRID_TEMPLATE_COLUMNS}
-                        onSelect={handleSelectTransaction}
-                        onCategoryChange={handleCategoryChange}
-                        onEdit={handleEdit}
-                        onDelete={handleDelete}
-                        categories={state.categories}
-                        getTypeColor={getTypeColor}
-                      />
-                    );
-                  }}
+                  computeItemKey={(_, t) => t.id}
+                  itemContent={(_, transaction) => (
+                    <TransactionRow
+                      transaction={transaction}
+                      account={accountsMap.get(transaction.accountId)}
+                      category={transaction.categoryId ? categoriesMap.get(transaction.categoryId) : undefined}
+                      categories={state.categories}
+                      isSelected={rawSelectedIds.has(transaction.id)}
+                      isCompressed={isCompressed}
+                      style={ROW_STYLE}
+                      gridTemplateColumns={GRID_TEMPLATE_COLUMNS}
+                      onSelect={handleSelectTransaction}
+                      onCategoryChange={handleCategoryChange}
+                      onEdit={handleEdit}
+                      onDelete={handleDelete}
+                      onShowSimilar={handleShowSimilar}
+                      suggestion={getSuggestion(transaction)}
+                    />
+                  )}
                 />
               </div>
             )}
@@ -423,316 +357,68 @@ export default function Transactions() {
         </CardContent>
       </Card>
 
-      <div className="text-sm text-muted-foreground">
-        Showing {filteredTransactions.length} of {state.transactions.length} transactions
+      <div className="flex flex-wrap justify-between gap-2 text-sm text-muted-foreground">
+        <span>
+          Showing {filteredTransactions.length} of {state.transactions.length} transactions
+        </span>
+        {filteredTransactions.length > 0 && (
+          <span>
+            Net of shown:{' '}
+            <span className={`font-mono font-medium ${filteredTotal >= 0 ? 'text-success' : 'text-destructive'}`}>
+              {formatCurrency(filteredTotal, { signed: true })}
+            </span>
+          </span>
+        )}
       </div>
 
-      {/* Add Transaction Dialog */}
-      <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add Transaction</DialogTitle>
-            <DialogDescription>
-              Add a new transaction manually
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="new-date">Date</Label>
-              <Input
-                id="new-date"
-                type="date"
-                value={newTransaction.date || ''}
-                onChange={(e) => setNewTransaction({ ...newTransaction, date: e.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="new-description">Description</Label>
-              <Input
-                id="new-description"
-                value={newTransaction.description || ''}
-                onChange={(e) => setNewTransaction({ ...newTransaction, description: e.target.value })}
-                placeholder="Transaction description"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="new-amount">Amount</Label>
-              <Input
-                id="new-amount"
-                type="number"
-                step="0.01"
-                value={newTransaction.amount || 0}
-                onChange={(e) => setNewTransaction({ ...newTransaction, amount: parseFloat(e.target.value) || 0 })}
-                placeholder="0.00"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="new-account">Account</Label>
-              <Select
-                value={newTransaction.accountId || ''}
-                onValueChange={(value) => setNewTransaction({ ...newTransaction, accountId: value })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select account" />
-                </SelectTrigger>
-                <SelectContent>
-                  {state.accounts.map(account => (
-                    <SelectItem key={account.id} value={account.id}>
-                      {account.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="new-category">Category (Optional)</Label>
-              <Select
-                value={newTransaction.categoryId || 'none'}
-                onValueChange={(value) => setNewTransaction({ ...newTransaction, categoryId: value === 'none' ? null : value })}
-              >
-                <SelectTrigger>
-                  <SelectValue>
-                    {newTransaction.categoryId ? (() => {
-                      const cat = categoriesMap.get(newTransaction.categoryId);
-                      return cat ? (
-                        <div className="flex items-center gap-2">
-                          <div
-                            className="h-3 w-3 rounded-full"
-                            style={{ backgroundColor: cat.color || '#64748b' }}
-                          />
-                          <span>{cat.name}</span>
-                        </div>
-                      ) : 'None';
-                    })() : 'None'}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">None</SelectItem>
-                  {state.categories.map(cat => (
-                    <SelectItem key={cat.id} value={cat.id}>
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="h-3 w-3 rounded-full"
-                          style={{ backgroundColor: cat.color || '#64748b' }}
-                        />
-                        <span>{cat.name}</span>
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIsAddDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={saveNewTransaction}>
-              Add Transaction
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <TransactionFormDialog
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        transaction={editing}
+        accounts={state.accounts}
+        categories={state.categories}
+        onSubmit={handleSubmitForm}
+      />
 
-      {/* Edit Transaction Dialog */}
-      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Edit Transaction</DialogTitle>
-            <DialogDescription>
-              Update transaction details
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-date">Date</Label>
-              <Input
-                id="edit-date"
-                type="date"
-                value={editFormData.date || ''}
-                onChange={(e) => setEditFormData({ ...editFormData, date: e.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-description">Description</Label>
-              <Input
-                id="edit-description"
-                value={editFormData.description || ''}
-                onChange={(e) => setEditFormData({ ...editFormData, description: e.target.value })}
-                placeholder="Transaction description"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-amount">Amount</Label>
-              <Input
-                id="edit-amount"
-                type="number"
-                step="0.01"
-                value={editFormData.amount || 0}
-                onChange={(e) => setEditFormData({ ...editFormData, amount: parseFloat(e.target.value) || 0 })}
-                placeholder="0.00"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-account">Account</Label>
-              <Select
-                value={editFormData.accountId || ''}
-                onValueChange={(value) => setEditFormData({ ...editFormData, accountId: value })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select account" />
-                </SelectTrigger>
-                <SelectContent>
-                  {state.accounts.map(account => (
-                    <SelectItem key={account.id} value={account.id}>
-                      {account.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-category">Category (Optional)</Label>
-              <Select
-                value={editFormData.categoryId || 'none'}
-                onValueChange={(value) => setEditFormData({ ...editFormData, categoryId: value === 'none' ? null : value })}
-              >
-                <SelectTrigger>
-                  <SelectValue>
-                    {editFormData.categoryId ? (() => {
-                      const cat = categoriesMap.get(editFormData.categoryId);
-                      return cat ? (
-                        <div className="flex items-center gap-2">
-                          <div
-                            className="h-3 w-3 rounded-full"
-                            style={{ backgroundColor: cat.color || '#64748b' }}
-                          />
-                          <span>{cat.name}</span>
-                        </div>
-                      ) : 'None';
-                    })() : 'None'}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">None</SelectItem>
-                  {state.categories.map(cat => (
-                    <SelectItem key={cat.id} value={cat.id}>
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="h-3 w-3 rounded-full"
-                          style={{ backgroundColor: cat.color || '#64748b' }}
-                        />
-                        <span>{cat.name}</span>
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIsEditDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={saveEdit}>
-              Save Changes
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Are you sure?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This action cannot be undone. This will permanently delete the transaction
-              {selectedTransaction && ` "${selectedTransaction.description}"`}.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Bulk Categorize Dialog */}
-      <Dialog open={isBulkCategorizeDialogOpen} onOpenChange={setIsBulkCategorizeDialogOpen}>
+      <Dialog open={bulkCategorizeOpen} onOpenChange={setBulkCategorizeOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Bulk Categorize Transactions</DialogTitle>
             <DialogDescription>
-              Select a category to apply to {validSelection.size} selected transactions
+              Select a category to apply to {validSelection.size} selected transaction{validSelection.size !== 1 ? 's' : ''}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="bulk-category">Category</Label>
-              <Select
-                value={bulkCategoryId || 'uncategorized'}
-                onValueChange={(value) => setBulkCategoryId(value === 'uncategorized' ? null : value)}
-              >
-                <SelectTrigger>
-                  <SelectValue>
-                    {bulkCategoryId ? (() => {
-                      const cat = categoriesMap.get(bulkCategoryId);
-                      return cat ? (
-                        <div className="flex items-center gap-2">
-                          <div
-                            className="h-3 w-3 rounded-full"
-                            style={{ backgroundColor: cat.color || '#64748b' }}
-                          />
-                          <span>{cat.name}</span>
-                        </div>
-                      ) : '-';
-                    })() : '-'}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="uncategorized">-</SelectItem>
-                  {state.categories.map(cat => (
-                    <SelectItem key={cat.id} value={cat.id}>
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="h-3 w-3 rounded-full"
-                          style={{ backgroundColor: cat.color || '#64748b' }}
-                        />
-                        <span>{cat.name}</span>
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+          <div className="space-y-2 py-4">
+            <Label htmlFor="bulk-category">Category</Label>
+            <CategorySelect
+              id="bulk-category"
+              value={bulkCategoryId}
+              onChange={setBulkCategoryId}
+              categories={state.categories}
+            />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsBulkCategorizeDialogOpen(false)}>
+            <Button variant="outline" onClick={() => setBulkCategorizeOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleBulkCategorize}>
-              Apply Category
-            </Button>
+            <Button onClick={handleBulkCategorize}>Apply Category</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Bulk Delete Confirmation Dialog */}
-      <AlertDialog open={isBulkDeleteDialogOpen} onOpenChange={setIsBulkDeleteDialogOpen}>
+      <AlertDialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Selected Transactions?</AlertDialogTitle>
+            <AlertDialogTitle>Delete selected transactions?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete {validSelection.size} transactions. This action cannot be undone.
+              This will delete {validSelection.size} transaction{validSelection.size !== 1 ? 's' : ''}. You can undo
+              straight afterwards.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction 
-              onClick={handleBulkDelete} 
+            <AlertDialogAction
+              onClick={handleBulkDelete}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               Delete
@@ -740,6 +426,25 @@ export default function Transactions() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <SimilarTransactionsDialog
+        transaction={similarFor ? state.transactions.find(t => t.id === similarFor.id) ?? similarFor : null}
+        matches={similarMatches}
+        categoriesById={categoriesMap}
+        accountsById={accountsMap}
+        onOpenChange={open => !open && setSimilarFor(null)}
+        onApplyCategory={(ids, categoryId) => {
+          dispatch({ type: 'UPDATE_TRANSACTIONS', ids, updates: { categoryId } });
+          toast({
+            title: `Categorised ${ids.length} transaction${ids.length !== 1 ? 's' : ''}`,
+            description: categoriesMap.get(categoryId)?.name,
+          });
+        }}
+        onShowInList={() => {
+          if (similarFor) setSearch(merchantKey(similarFor.description));
+          setSimilarFor(null);
+        }}
+      />
 
       <ImportWizard open={importOpen} onOpenChange={setImportOpen} />
     </div>
